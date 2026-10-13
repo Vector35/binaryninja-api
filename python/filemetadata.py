@@ -117,6 +117,54 @@ class _FileMetadataAssociatedDataStore(associateddatastore._AssociatedDataStore)
 	_defaults = {}
 
 
+class FileMetadataNotification:
+	"""Override callbacks to observe saves and closing of a file."""
+
+	def on_before_snapshot_saved(self, file: 'FileMetadata') -> None:
+		pass
+
+	def on_after_snapshot_saved(self, file: 'FileMetadata', success: bool) -> None:
+		pass
+
+	def on_before_file_closed(self, file: 'FileMetadata') -> None:
+		pass
+
+
+class FileMetadataNotificationCallbacks:
+	def __init__(self, file: 'FileMetadata', notify: FileMetadataNotification):
+		self._file = file
+		self._notify = notify
+		self._cb = core.BNFileMetadataNotification()
+		self._cb.context = 0
+		self._cb.beforeSnapshotSaved = self._cb.beforeSnapshotSaved.__class__(self._before_snapshot_saved)
+		self._cb.afterSnapshotSaved = self._cb.afterSnapshotSaved.__class__(self._after_snapshot_saved)
+		self._cb.beforeFileClosed = self._cb.beforeFileClosed.__class__(self._before_file_closed)
+
+	def _register(self) -> None:
+		core.BNRegisterFileMetadataNotification(self._file.handle, self._cb)
+
+	def _unregister(self) -> None:
+		core.BNUnregisterFileMetadataNotification(self._file.handle, self._cb)
+
+	def _before_snapshot_saved(self, ctxt, file: core.BNFileMetadata) -> None:
+		try:
+			self._notify.on_before_snapshot_saved(self._file)
+		except Exception:
+			log_error_for_exception("Unhandled Python exception in FileMetadataNotificationCallbacks._before_snapshot_saved")
+
+	def _after_snapshot_saved(self, ctxt, file: core.BNFileMetadata, success: bool) -> None:
+		try:
+			self._notify.on_after_snapshot_saved(self._file, success)
+		except Exception:
+			log_error_for_exception("Unhandled Python exception in FileMetadataNotificationCallbacks._after_snapshot_saved")
+
+	def _before_file_closed(self, ctxt, file: core.BNFileMetadata) -> None:
+		try:
+			self._notify.on_before_file_closed(self._file)
+		except Exception:
+			log_error_for_exception("Unhandled Python exception in FileMetadataNotificationCallbacks._before_file_closed")
+
+
 class FileMetadata:
 	"""
 	``class FileMetadata`` represents the file being analyzed by Binary Ninja. It is responsible for opening,
@@ -138,6 +186,7 @@ class FileMetadata:
 			if filename is not None:
 				core.BNSetFilename(_handle, str(filename))
 		self._nav: Optional[NavigationHandler] = None
+		self._notifications = {}
 		assert _handle is not None
 		self.handle = _handle
 
@@ -146,9 +195,27 @@ class FileMetadata:
 
 	def __del__(self):
 		if core is not None:
+			for callback in self._notifications.values():
+				callback._unregister()
+			self._notifications.clear()
 			if self.navigation is not None:
 				core.BNSetFileMetadataNavigationHandler(self.handle, None)
 			core.BNFreeFileMetadata(self.handle)
+
+	def register_notification(self, notification: FileMetadataNotification) -> None:
+		"""Register a listener. Keep it registered until :meth:`unregister_notification` is called."""
+		if notification in self._notifications:
+			self._notifications[notification]._register()
+			return
+		cb = FileMetadataNotificationCallbacks(self, notification)
+		cb._register()
+		self._notifications[notification] = cb
+
+	def unregister_notification(self, notification: FileMetadataNotification) -> None:
+		"""Stop receiving notifications from this file."""
+		if notification in self._notifications:
+			self._notifications[notification]._unregister()
+			del self._notifications[notification]
 
 	def __eq__(self, other):
 		if not isinstance(other, self.__class__):

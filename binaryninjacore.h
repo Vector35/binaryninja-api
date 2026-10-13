@@ -37,14 +37,14 @@
 // Current ABI version for linking to the core. This is incremented any time
 // there are changes to the API that affect linking, including new functions,
 // new types, or modifications to existing functions or types.
-#define BN_CURRENT_CORE_ABI_VERSION 195
+#define BN_CURRENT_CORE_ABI_VERSION 197
 
 // Minimum ABI version that is supported for loading of plugins. Plugins that
 // are linked to an ABI version less than this will not be able to load and
 // will require rebuilding. The minimum version is increased when there are
 // incompatible changes that break binary compatibility, such as changes to
 // existing types or functions.
-#define BN_MINIMUM_CORE_ABI_VERSION 195
+#define BN_MINIMUM_CORE_ABI_VERSION 197
 
 #define BN_DEMANGLER_MSVC "MS"
 #define BN_DEMANGLER_GNU3 "GNU3"
@@ -1963,6 +1963,14 @@ extern "C"
 		bool (*beforeProjectFolderDeleted)(void* ctxt, BNProject* project, BNProjectFolder* projectFolder);
 		void (*afterProjectFolderDeleted)(void* ctxt, BNProject* project, BNProjectFolder* projectFolder);
 	} BNProjectNotification;
+
+	typedef struct BNFileMetadataNotification
+	{
+		void* context;
+		void (*beforeSnapshotSaved)(void* ctxt, BNFileMetadata* file);
+		void (*afterSnapshotSaved)(void* ctxt, BNFileMetadata* file, bool success);
+		void (*beforeFileClosed)(void* ctxt, BNFileMetadata* file);
+	} BNFileMetadataNotification;
 
 	typedef struct BNFileAccessor
 	{
@@ -5532,6 +5540,8 @@ extern "C"
 
 	BINARYNINJACOREAPI void BNRegisterProjectNotification(BNProject* project, BNProjectNotification* notify);
 	BINARYNINJACOREAPI void BNUnregisterProjectNotification(BNProject* project, BNProjectNotification* notify);
+	BINARYNINJACOREAPI void BNRegisterFileMetadataNotification(BNFileMetadata* file, BNFileMetadataNotification* notify);
+	BINARYNINJACOREAPI void BNUnregisterFileMetadataNotification(BNFileMetadata* file, BNFileMetadataNotification* notify);
 
 	BINARYNINJACOREAPI bool BNCanAssemble(BNBinaryView* view, BNArchitecture* arch);
 

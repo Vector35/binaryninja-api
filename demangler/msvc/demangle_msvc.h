@@ -160,9 +160,9 @@ private:
 	static _STD_STRING FormatFunctionScopeSignature(
 		const DemangledTypeNode& type, const NameList& scopeName, BN::Platform& platform);
 	[[nodiscard]] BN::Platform& GetRenderingPlatform() const;
-	void AppendLocalScope(NameList& nameList, BackrefList& nameBackrefList, uint64_t scopeOrdinal, bool typeNameContext);
-	bool TryAppendLocalScopeAt(NameList& nameList, BackrefList& nameBackrefList, const char* encodedNumberStart,
-		bool typeNameContext);
+	void DemangleSymbolName(NameList& name, BNNameType& nameType, BackrefList& backrefs);
+	void AppendLocalScope(NameList& nameList, BackrefList& nameBackrefList, uint64_t scopeOrdinal);
+	bool TryAppendLocalScopeAt(NameList& nameList, BackrefList& nameBackrefList, const char* encodedNumberStart);
 	[[nodiscard]] _STD_STRING FormatTypeAndName(const DemangledTypeNode& type, const NameList& name) const;
 	DemangledTypeNode CheckedArrayType(DemangledTypeNode elementType, const _STD_VECTOR<uint64_t>& extents);
 	enum class TypeBackrefMode
@@ -194,6 +194,7 @@ private:
 	{
 		DemangledTypeNode type;
 		std::optional<ThunkAdjustor> thunkAdjustor;
+		_STD_STRING conversionTarget;
 	};
 	static bool FunctionClassNeedsImplicitThis(int funcClass);
 	static void AppendThunkAdjustorToName(NameList& nameList, const ThunkAdjustor& adjustor);
@@ -231,7 +232,8 @@ private:
 	                          _STD_STRING& out);
 	DemangledTypeNode DemangleVTable(BackrefList& nameBackrefList, NameList& symbolName);
 	DemangledTypeNode DemangleRTTI(BNNameType classFunctionType, const NameList& symbolName);
-	DemangledNamePart DemangleTemplateInstantiationNameInLocalContext(BackrefList& nameBackrefList);
+	DemangledNamePart DemangleTemplateInstantiationNameInLocalContext(
+		BackrefList& nameBackrefList, BNNameType& nameType, bool memorizeName);
 	DemangledNamePart DemangleTemplateInstantiationName(BackrefList& nameBackrefList);
 	void DemangleTemplateParams(_STD_VECTOR<DemangledTypeNode::Param>& params, BackrefList& nameBackrefList, DemangledNamePart& out);
 	DemangledNamePart DemangleUnqualifiedSymbolName(BackrefList& nameBackrefList, BNNameType& classFunctionType,

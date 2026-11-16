@@ -1299,11 +1299,11 @@ DemangledNamePart Demangle::DemangleTemplateInstantiationName(BackrefList& nameB
 }
 
 
-DemangledNamePart Demangle::DemangleTemplateInstantiationNameInLocalContext(BackrefList& nameBackrefList)
+DemangledNamePart Demangle::DemangleTemplateInstantiationNameInLocalContext(
+	BackrefList& nameBackrefList, BNNameType& nameType, bool memorizeName)
 {
 	MSVC_TRACE_SCOPE;
 	DemangledNamePart out;
-	BNNameType dummyFunctionType = NoNameType;
 	MSVC_TRACE("DemangleTemplateInstantiationNameInLocalContext: '{}'", m_reader.GetRaw());
 
 	{
@@ -1312,17 +1312,19 @@ DemangledNamePart Demangle::DemangleTemplateInstantiationNameInLocalContext(Back
 		BackrefContextSwitch localContext(nameBackrefList);
 		if (!m_reader.ConsumeIf("?$"))
 			throw DemangleException();
-		out = DemangleUnqualifiedSymbolName(nameBackrefList, dummyFunctionType, backrefEligible);
-		if (backrefEligible && dummyFunctionType == NoNameType)
+		out = DemangleUnqualifiedSymbolName(nameBackrefList, nameType, backrefEligible);
+		if (backrefEligible && nameType == NoNameType)
 			nameBackrefList.PushNameBackref(out);
 		DemangleTemplateParams(params, nameBackrefList, out);
 	}
 
-	// DemangleTemplateParams pushed into the temporary local context above.
-	// Record the completed specialization again after BackrefContextSwitch
-	// restores the enclosing context.
-	nameBackrefList.PushTemplateSpecialization(out);
-	nameBackrefList.PushNameBackref(out);
+	// Type and data specializations occupy an enclosing name slot. A
+	// function template leaves that slot available for its enclosing scope.
+	if (memorizeName)
+	{
+		nameBackrefList.PushTemplateSpecialization(out);
+		nameBackrefList.PushNameBackref(out);
+	}
 	return out;
 }
 
@@ -1647,12 +1649,11 @@ _STD_STRING Demangle::FormatFunctionScopeSignature(
 }
 
 
-void Demangle::AppendLocalScope(NameList& nameList, BackrefList& nameBackrefList, uint64_t scopeOrdinal,
-	bool typeNameContext)
+void Demangle::AppendLocalScope(NameList& nameList, BackrefList& nameBackrefList, uint64_t scopeOrdinal)
 {
 	NameList scopeName;
 	BNNameType scopeFunctionType = NoNameType;
-	DemangleName(scopeName, scopeFunctionType, nameBackrefList, typeNameContext);
+	DemangleName(scopeName, scopeFunctionType, nameBackrefList);
 
 	if (m_reader.Length() == 0)
 		throw DemangleException("Missing local scope function encoding");
@@ -1677,7 +1678,7 @@ void Demangle::AppendLocalScope(NameList& nameList, BackrefList& nameBackrefList
 
 
 bool Demangle::TryAppendLocalScopeAt(NameList& nameList, BackrefList& nameBackrefList,
-	const char* encodedNumberStart, bool typeNameContext)
+	const char* encodedNumberStart)
 {
 	struct LocalScopeParseCheckpoint
 	{
@@ -1728,7 +1729,7 @@ bool Demangle::TryAppendLocalScopeAt(NameList& nameList, BackrefList& nameBackre
 
 	if (m_reader.PeekMatch("??", 2))
 	{
-		AppendLocalScope(nameList, nameBackrefList, scopeOrdinal, typeNameContext);
+		AppendLocalScope(nameList, nameBackrefList, scopeOrdinal);
 		return true;
 	}
 
@@ -1775,30 +1776,16 @@ void Demangle::DemangleName(NameList& nameList,
 		else if (m_reader.PeekMatch("?$", 2))
 		{
 			MSVC_TRACE("Demangle Template: '{}'", m_reader.GetRaw());
-			if (typeNameContext || (m_templateParamDepth > 0) || (nameList.size() > nameListSizeAtEntry))
+			const bool memorizeName = typeNameContext || nameList.size() > nameListSizeAtEntry;
+			BNNameType localFunctionType = NoNameType;
+			out = DemangleTemplateInstantiationNameInLocalContext(nameBackrefList, localFunctionType, memorizeName);
+			if (!memorizeName && localFunctionType == ConstructorNameType)
 			{
-				out = DemangleTemplateInstantiationNameInLocalContext(nameBackrefList);
+				classFunctionType = ConstructorNameType;
+				pendingConstructorTemplateName = true;
 			}
-			else
-			{
-				if (!m_reader.ConsumeIf("?$"))
-					throw DemangleException();
-				BNNameType localFunctionType = NoNameType;
-				bool backrefEligible = true;
-				out = DemangleUnqualifiedSymbolName(nameBackrefList, localFunctionType, backrefEligible);
-				if (backrefEligible && localFunctionType == NoNameType)
-				{
-					MSVC_TRACE("Pushing backref NameTemplate {}", out.GetString());
-					nameBackrefList.PushNameBackref(out);
-				}
-				MSVC_TRACE("Demangling Template variables {}", m_reader.GetRaw());
-				DemangleTemplateParams(params, nameBackrefList, out);
-				if (localFunctionType == ConstructorNameType)
-				{
-					classFunctionType = ConstructorNameType;
-					pendingConstructorTemplateName = true;
-				}
-			}
+			else if (!memorizeName && localFunctionType == OperatorReturnTypeNameType)
+				classFunctionType = OperatorReturnTypeNameType;
 			PrependNameComponent(nameList, out);
 		}
 		else if (char next = m_reader.PeekOr(); next >= '0' && next <= '9')
@@ -1836,7 +1823,7 @@ void Demangle::DemangleName(NameList& nameList,
 				bool parsedScopePrefix = false;
 				if (nameList.size() > nameListSizeAtEntry)
 				{
-					parsedScopePrefix = TryAppendLocalScopeAt(nameList, nameBackrefList, m_reader.GetRaw(), typeNameContext) ||
+					parsedScopePrefix = TryAppendLocalScopeAt(nameList, nameBackrefList, m_reader.GetRaw()) ||
 						TryDemangleWinRTEscapedScopeName(nameList, nameBackrefList);
 				}
 
@@ -1846,7 +1833,7 @@ void Demangle::DemangleName(NameList& nameList,
 					{
 						MSVC_TRACE("NameConstructor");
 						classFunctionType = ConstructorNameType;
-						DemangleName(nameList, dummyFunctionType, nameBackrefList, typeNameContext);
+						DemangleName(nameList, dummyFunctionType, nameBackrefList, true);
 						if (nameList.empty())
 							throw DemangleException();
 						nameList.push_back(nameList[nameList.size()-1]);
@@ -1856,7 +1843,7 @@ void Demangle::DemangleName(NameList& nameList,
 					{
 						MSVC_TRACE("NameDestructor");
 						classFunctionType = ConstructorNameType;
-						DemangleName(nameList, dummyFunctionType, nameBackrefList, typeNameContext);
+						DemangleName(nameList, dummyFunctionType, nameBackrefList, true);
 						if (nameList.empty())
 							throw DemangleException();
 						nameList.push_back(MakeNameSegment("~" + nameList[nameList.size()-1].GetString()));
@@ -1870,7 +1857,7 @@ void Demangle::DemangleName(NameList& nameList,
 						{
 							if (m_templateParamDepth > 0)
 							{
-								out = DemangleTemplateInstantiationNameInLocalContext(nameBackrefList);
+								out = DemangleTemplateInstantiationNameInLocalContext(nameBackrefList, dummyFunctionType, true);
 							}
 							else
 							{
@@ -2097,6 +2084,15 @@ void Demangle::SetImplicitThisParameter(DemangledTypeNode& type, BNNameType clas
 void Demangle::ApplySymbolFunctionContext(DemangledFunction& function, NameList& symbolName,
 	BNNameType classFunctionType, int funcClass)
 {
+	if (classFunctionType == OperatorReturnTypeNameType && !symbolName.empty()
+		&& symbolName.back().GetBase() == "operator" && symbolName.back().HasTemplateArguments())
+	{
+		// Conversion templates already have an explicit operator component.
+		// Attach the target there so that rendering also retains its arguments.
+		symbolName.back() = MakeNameSegment(symbolName.back().GetString() + " " + function.conversionTarget);
+		function.type.SetNameType(NoNameType);
+		classFunctionType = NoNameType;
+	}
 	if (function.thunkAdjustor)
 		AppendThunkAdjustorToName(symbolName, *function.thunkAdjustor);
 	if (FunctionClassNeedsImplicitThis(funcClass))
@@ -2205,6 +2201,9 @@ Demangle::DemangledFunction Demangle::DemangleFunction(BNNameType classFunctionT
 
 	if (!shouldHaveReturnType)
 		returnType = DemangledTypeNode::VoidType();
+	_STD_STRING conversionTarget;
+	if (classFunctionType == OperatorReturnTypeNameType)
+		conversionTarget = returnType.GetString(GetRenderingPlatform());
 	DemangledTypeNode newType = DemangledTypeNode::FunctionType(std::move(returnType), nullptr, std::move(params));
 	newType.SetConst(_const);
 	newType.SetVolatile(_volatile);
@@ -2213,7 +2212,7 @@ Demangle::DemangledFunction Demangle::DemangleFunction(BNNameType classFunctionT
 	newType.SetCallingConventionName(cc);
 
 	MSVC_TRACE("Successfully Created Function Type!");
-	return {std::move(newType), std::move(thunkAdjustor)};
+	return {std::move(newType), std::move(thunkAdjustor), std::move(conversionTarget)};
 }
 
 
@@ -2317,23 +2316,17 @@ Demangle::DemangleContext Demangle::DemangleDynamicInitFini(bool isDtor, Backref
 		isMD5Name = true;
 	}
 
-	// Optional leading '?' flags the "known static data member" form. LLVM
-	// calls this IsKnownStaticDataMember — when present, the mangling is
-	// required to carry two trailing '@' before the outer function encoding
-	// rather than one.
+	// A leading '?' before the variable name marks a known static data
+	// member. A variable template's own '?$' prefix belongs to its name.
 	bool isKnownStaticDataMember = false;
-	if (!isMD5Name && m_reader.ConsumeIf('?'))
+	if (!isMD5Name && !m_reader.PeekMatch("?$", 2) && m_reader.ConsumeIf('?'))
 	{
 		isKnownStaticDataMember = true;
 	}
 
-	// Parse the inner symbol's qualified name exactly as any other symbol
-	// would. DemangleName handles locally-scoped pieces, anonymous namespaces,
-	// templates, etc. so a target like
-	//   instance@?1??Get@Globals@@SAAEAU1@XZ@
-	// resolves correctly.
+	// The wrapped target is a variable, even if its storage class is omitted.
 	if (!isMD5Name)
-		DemangleName(innerNameList, innerClassFunctionType, backrefList);
+		DemangleName(innerNameList, innerClassFunctionType, backrefList, m_reader.PeekMatch("?$", 2));
 
 	const char* prefix = isDtor
 		? "`dynamic atexit destructor for "
@@ -2430,6 +2423,48 @@ Demangle::DemangleContext Demangle::DemangleSymbol()
 }
 
 
+void Demangle::DemangleSymbolName(NameList& name, BNNameType& nameType, BackrefList& backrefs)
+{
+	// Nested symbol references keep the name context of their template argument.
+	// Only the outer symbol may retry its name with the data-template slot.
+	if (!m_reader.PeekMatch("?$", 2) || m_nestingDepth != 1)
+	{
+		DemangleName(name, nameType, backrefs, m_templateParamDepth > 0);
+		return;
+	}
+
+	// A function template leaves its specialization out of the name table.
+	// A variable template records it before its enclosing scopes. The storage
+	// class that distinguishes them appears only after those scopes.
+	const char* start = m_reader.GetRaw();
+	const size_t savedDimensions = m_totalArrayDimensions;
+	BackrefList functionBackrefs = backrefs;
+	try
+	{
+		DemangleName(name, nameType, functionBackrefs);
+		char storage = m_reader.PeekOr();
+		if (storage < '0' || storage > '4')
+		{
+			backrefs = std::move(functionBackrefs);
+			return;
+		}
+	}
+	catch (const DemangleException&)
+	{
+		// A scope may reference the missing variable slot before we see storage.
+	}
+
+	m_reader.SetRaw(start);
+	m_totalArrayDimensions = savedDimensions;
+	name.clear();
+	nameType = NoNameType;
+	DemangleName(name, nameType, backrefs, true);
+	char storage = m_reader.PeekOr();
+	if (storage < '0' || storage > '4')
+		throw DemangleException("Expected a variable template storage class");
+}
+
+
 Demangle::DemangleContext Demangle::DemangleSymbol(BackrefList& backrefList)
 {
 	NestingGuard nestingGuard(m_nestingDepth);
@@ -2467,7 +2502,7 @@ Demangle::DemangleContext Demangle::DemangleSymbol(BackrefList& backrefList)
 	if (m_reader.ConsumeIf("?__F"))
 		return DemangleDynamicInitFini(true, backrefList);
 
-	DemangleName(varName, classFunctionType, backrefList);
+	DemangleSymbolName(varName, classFunctionType, backrefList);
 	MSVC_TRACE("Done demangling Name: '{}' - '{}'", JoinNameList(varName), m_reader.GetRaw());
 
 	DemangleContext context;

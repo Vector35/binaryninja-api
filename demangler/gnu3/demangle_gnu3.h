@@ -209,9 +209,10 @@ public:
 };
 
 
-class DemangleGNU3Static
+namespace DemangleGNU3Static
 {
-public:
-	static bool IsGNU3MangledString(std::string_view name);
-	static bool DemangleGlobalHeader(_STD_STRING& name, _STD_STRING& header);
-};
+	bool IsGNU3MangledString(std::string_view name);
+	bool DemangleGlobalHeader(_STD_STRING& name, _STD_STRING& header);
+	std::optional<BN::DemanglerResult> Demangle(
+		const BN::DemanglerConfig& config, std::string_view name, bool recoverImplicitThis = true);
+}

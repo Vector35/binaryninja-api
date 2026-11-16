@@ -3351,10 +3351,10 @@ bool DemangleGNU3Static::DemangleGlobalHeader(string& name, string& header)
 }
 
 
-namespace
+namespace DemangleGNU3Static
 {
-	std::optional<DemanglerResult> DemangleGNU3WithConfig(
-		const DemanglerConfig& config, std::string_view name, bool recoverImplicitThis = true)
+	std::optional<DemanglerResult> Demangle(
+		const DemanglerConfig& config, std::string_view name, bool recoverImplicitThis)
 	{
 		if (name.empty())
 			return std::nullopt;
@@ -3566,7 +3566,7 @@ public:
 
 	std::optional<Result> Demangle(const string& name, const Config& config) override
 	{
-		return DemangleGNU3WithConfig(config, name);
+		return DemangleGNU3Static::Demangle(config, name);
 	}
 };
 

@@ -52,19 +52,23 @@ fn session() -> &'static Session {
 fn test_demangler_simple() {
     let _session = session();
     let placeholder_arch = CoreArchitecture::by_name("x86_64").expect("x86_64 exists");
-    // Example LLVM-style mangled name
-    let llvm_mangled = "_Z3fooi"; // "foo(int)" in LLVM mangling
+    // The LLVM wrapper returns the rendered Itanium signature as a name.
+    let llvm_mangled = "_Z3fooi";
     let llvm_demangled = demangle_llvm(llvm_mangled, true).unwrap();
     assert_eq!(llvm_demangled.name, "foo(int)".into());
     assert!(demangle_llvm("not_mangled", true).is_none());
 
-    // Example GNU-style mangled name
-    let gnu_mangled = "_Z3bari"; // "bar(int)" in GNU mangling
+    // The GNU3 wrapper returns the same ABI's name and structured type.
+    let gnu_mangled = "_Z3bari";
     let gnu_demangled = demangle_gnu3(&placeholder_arch, gnu_mangled, true).unwrap();
     assert_eq!(gnu_demangled.name, "bar".into());
-    // TODO: We check the type display because other means include things such as confidence which is hard to get 1:1
     let gnu_type = gnu_demangled.ty.unwrap();
-    assert_eq!(gnu_type.to_string(), "int64_t(int32_t)".to_string());
+    let params = gnu_type.parameters().unwrap();
+    assert_eq!(params.len(), 1);
+    assert_eq!(params[0].ty.contents.to_string(), "int32_t");
+    // This encoding has no return type. Check that the placeholder is
+    // marked as unknown rather than treating its spelling as ABI data.
+    assert_eq!(gnu_type.return_value().unwrap().confidence, 1); // BN_MINIMUM_CONFIDENCE
     assert_eq!(gnu_type.get_string_after_name(None), "(int32_t)");
 
     // Example MSVC-style mangled name

@@ -287,7 +287,7 @@ namespace
 	bool IsStdScope(const DemangledTypeNode& type, size_t* templateIndex)
 	{
 		const DemangledQualifiedName& name = type.GetName();
-		return IsStdScope(name, templateIndex);
+		return IsUnqualifiedNonPointerType(type) && IsStdScope(name, templateIndex);
 	}
 
 	bool IsAbslScope(const DemangledQualifiedName& name, size_t* templateIndex)
@@ -307,7 +307,7 @@ namespace
 	bool IsAbslScope(const DemangledTypeNode& type, size_t* templateIndex)
 	{
 		const DemangledQualifiedName& name = type.GetName();
-		return IsAbslScope(name, templateIndex);
+		return IsUnqualifiedNonPointerType(type) && IsAbslScope(name, templateIndex);
 	}
 
 	bool IsStdTemplate(const DemangledTypeNode& type, std::string_view tmpl, const ParamList** args = nullptr)
@@ -376,13 +376,8 @@ namespace
 	bool IsStdPmrTemplate(const DemangledTypeNode& type, std::string_view tmpl, const ParamList** args = nullptr)
 	{
 		const DemangledQualifiedName& name = type.GetName();
-		if (name.size() < 3 || name[0].HasTemplateArguments() || name[0].GetBase() != "std")
-			return false;
-
-		size_t i = 1;
-		while (i < name.size() && IsInlineStdNamespace(name[i]))
-			i++;
-		if (i >= name.size() || name[i].HasTemplateArguments() || name[i].GetBase() != "pmr")
+		size_t i = 0;
+		if (!IsStdScope(type, &i) || name[i].HasTemplateArguments() || name[i].GetBase() != "pmr")
 			return false;
 		i++;
 		if (i + 1 != name.size())
@@ -453,16 +448,6 @@ namespace
 		return IsConstTypeOf(*(*pairArgs)[0].type, key) && SameType(*(*pairArgs)[1].type, value);
 	}
 
-	bool IsStdPairOfKeyValue(const DemangledTypeNode& type, const DemangledTypeNode& key,
-		const DemangledTypeNode& value)
-	{
-		const ParamList* pairArgs = nullptr;
-		if (!IsStdTemplate(type, "pair", &pairArgs) || pairArgs->size() != 2 || !(*pairArgs)[0].type ||
-			!(*pairArgs)[1].type)
-			return false;
-		return SameType(*(*pairArgs)[0].type, key) && SameType(*(*pairArgs)[1].type, value);
-	}
-
 	bool IsDefaultPairAllocator(const DemangledTypeNode& type, const DemangledTypeNode& key,
 		const DemangledTypeNode& value)
 	{
@@ -470,16 +455,6 @@ namespace
 		if (!IsStdTemplate(type, "allocator", &allocArgs) || allocArgs->size() != 1 || !(*allocArgs)[0].type)
 			return false;
 		return IsStdPairOfConstKeyValue(*(*allocArgs)[0].type, key, value);
-	}
-
-	bool IsDefaultPairAllocatorWithMutableKey(const DemangledTypeNode& type, const DemangledTypeNode& key,
-		const DemangledTypeNode& value)
-	{
-		const ParamList* allocArgs = nullptr;
-		if (!IsStdTemplate(type, "allocator", &allocArgs) || allocArgs->size() != 1 || !(*allocArgs)[0].type)
-			return false;
-		return IsStdPairOfConstKeyValue(*(*allocArgs)[0].type, key, value) ||
-			IsStdPairOfKeyValue(*(*allocArgs)[0].type, key, value);
 	}
 
 	bool IsPmrPairAllocator(const DemangledTypeNode& type, const DemangledTypeNode& key,
@@ -523,7 +498,7 @@ namespace
 	bool IsAbslStringViewLike(const DemangledTypeNode& type)
 	{
 		size_t templateIndex = 0;
-		if (!IsAbslScope(type, &templateIndex))
+		if (!IsAbslScope(type.GetName(), &templateIndex))
 			return false;
 		const DemangledQualifiedName& name = type.GetName();
 		return templateIndex + 1 == name.size() && !name[templateIndex].HasTemplateArguments() &&
@@ -588,18 +563,17 @@ namespace
 
 	bool IsBoostScope(const DemangledQualifiedName& name, size_t* templateIndex)
 	{
-		if (name.empty() || name[0].HasTemplateArguments() || name[0].GetBase() != "boost")
+		const size_t root = !name.empty() && !name[0].HasTemplateArguments() && name[0].GetBase().empty() ? 1 : 0;
+		if (name.size() < root + 2 || name[root].HasTemplateArguments() || name[root].GetBase() != "boost")
 			return false;
-		if (name.size() < 2)
-			return false;
-		*templateIndex = 1;
+		*templateIndex = root + 1;
 		return true;
 	}
 
 	bool IsBoostScope(const DemangledTypeNode& type, size_t* templateIndex)
 	{
 		const DemangledQualifiedName& name = type.GetName();
-		return IsBoostScope(name, templateIndex);
+		return IsUnqualifiedNonPointerType(type) && IsBoostScope(name, templateIndex);
 	}
 
 	bool IsBoostTemplate(const DemangledTypeNode& type, std::string_view tmpl, const ParamList** args = nullptr)
@@ -793,10 +767,7 @@ namespace
 
 		const char* stringName = wide ? "wstring" : "string";
 		if (pmr)
-		{
-			if (IsQualifiedName(type, {"std", "pmr", stringName, "const_iterator"}))
-				return true;
-		}
+			return IsQualifiedName(type, {"std", "pmr", stringName, "const_iterator"});
 		return IsQualifiedName(type, {"std", stringName, "const_iterator"});
 	}
 
@@ -814,7 +785,7 @@ namespace
 		return nullptr;
 	}
 
-	bool IsSubMatchOfIterator(const DemangledTypeNode& type, const DemangledTypeNode& iterator, bool pmr = false)
+	bool IsSubMatchOfIterator(const DemangledTypeNode& type, const DemangledTypeNode& iterator)
 	{
 		const ParamList* subMatchArgs = nullptr;
 		if (IsStdTemplate(type, "sub_match", &subMatchArgs) && subMatchArgs->size() == 1 && (*subMatchArgs)[0].type)
@@ -828,7 +799,7 @@ namespace
 			return false;
 
 		const char* expected = RegexIteratorAliasName(iterator, "csub_match", "wcsub_match", "ssub_match",
-			"wssub_match", pmr);
+			"wssub_match");
 		return expected && name[templateIndex].GetBase() == expected;
 	}
 
@@ -846,7 +817,7 @@ namespace
 		if (!IsStdPmrTemplate(type, "polymorphic_allocator", &allocArgs) || allocArgs->size() != 1 ||
 			!(*allocArgs)[0].type)
 			return false;
-		return IsSubMatchOfIterator(*(*allocArgs)[0].type, iterator, true);
+		return IsSubMatchOfIterator(*(*allocArgs)[0].type, iterator);
 	}
 
 	const char* WideStringName(std::string_view name)
@@ -939,16 +910,22 @@ namespace
 					return alias;
 			}
 
+			// The demanglers represent Itanium long with the address-width
+			// kind and long long with a fixed width. Both can print as
+			// int64_t, but they are distinct C++ types.
+			if (widthKind == DemangledTypeNode::AddressWidth)
+				return isSigned ? "atomic_long" : "atomic_ulong";
+
 			switch (ResolvedIntegerWidth(width, widthKind))
 			{
 			case 1:
-				return isSigned ? "atomic_char" : "atomic_uint8_t";
+				return isSigned ? "atomic_char" : "atomic_uchar";
 			case 2:
-				return isSigned ? "atomic_int16_t" : "atomic_uint16_t";
+				return isSigned ? "atomic_short" : "atomic_ushort";
 			case 4:
-				return isSigned ? "atomic_int32_t" : "atomic_uint32_t";
+				return isSigned ? "atomic_int" : "atomic_uint";
 			case 8:
-				return isSigned ? "atomic_int64_t" : "atomic_uint64_t";
+				return isSigned ? "atomic_llong" : "atomic_ullong";
 			default:
 				return nullptr;
 			}
@@ -1561,12 +1538,10 @@ namespace
 			return false;
 
 		const DemangledTypeNode& element = *args[0].type;
-		if (!IsStdOneArgTemplate(*args[1].type, "char_traits", element) ||
-			!IsStdOneArgTemplate(*args[2].type, "allocator", element))
+		if (!IsStdOneArgTemplate(*args[1].type, "char_traits", element) || !IsVoidType(*args[2].type))
 			return false;
 
-		if (const char* alias = CharFamilyAliasName(element, "string", "wstring", "u8string", "u16string",
-				"u32string"))
+		if (const char* alias = CharFamilyAliasName(element, "string", "wstring"))
 		{
 			ReplaceWithAlias(c, alias);
 			return true;
@@ -1583,47 +1558,41 @@ namespace
 
 		ParamList& args = c.GetMutableTemplateArguments();
 		const std::string_view name = AbiBaseName(c.GetBase());
-		if (args.empty())
+		const bool treeSet = name == "set" || name == "multiset";
+		const bool treeMap = name == "map" || name == "multimap";
+		const bool set = treeSet || name == "flat_set" || name == "flat_multiset";
+		const bool map = treeMap || name == "flat_map" || name == "flat_multimap";
+		const bool hasOptions = treeSet || treeMap || name == "vector" || name == "deque" ||
+			name == "small_vector" || name == "devector";
+		size_t allocatorIndex;
+		if (map)
+			allocatorIndex = 3;
+		else if (set || name == "small_vector")
+			allocatorIndex = 2;
+		else if (hasOptions || name == "list" || name == "slist" || name == "stable_vector")
+			allocatorIndex = 1;
+		else
 			return false;
 
-		if ((name == "vector" || name == "deque" || name == "list" || name == "slist" ||
-				name == "stable_vector") && args.size() == 2 && args[0].type && args[1].type &&
-			IsStdOneArgTemplate(*args[1].type, "allocator", *args[0].type))
+		// Boost.Container uses void for default allocator and options
+		// template arguments. An explicit allocator remains a distinct type.
+		if (args.size() != allocatorIndex + (hasOptions ? 2 : 1))
+			return false;
+		if (hasOptions)
 		{
-			ResizeTemplateArgs(c, 1);
-			return true;
+			if (!args.back().type || !IsVoidType(*args.back().type))
+				return false;
+			ResizeTemplateArgs(c, args.size() - 1);
 		}
 
-		if (name == "small_vector" && args.size() == 3 && args[0].type && args[2].type &&
-			IsStdOneArgTemplate(*args[2].type, "allocator", *args[0].type))
-		{
-			ResizeTemplateArgs(c, 2);
-			return true;
-		}
+		if (!args.back().type || !IsVoidType(*args.back().type))
+			return hasOptions;
+		ResizeTemplateArgs(c, args.size() - 1);
 
-		if ((name == "set" || name == "multiset" || name == "flat_set" || name == "flat_multiset") &&
-			args.size() == 3 && args[0].type && args[1].type && args[2].type &&
-			IsStdOneArgTemplate(*args[2].type, "allocator", *args[0].type))
-		{
-			if (IsStdOneArgTemplate(*args[1].type, "less", *args[0].type))
-				ResizeTemplateArgs(c, 1);
-			else
-				ResizeTemplateArgs(c, 2);
-			return true;
-		}
-
-		if ((name == "map" || name == "multimap" || name == "flat_map" || name == "flat_multimap") &&
-			args.size() == 4 && args[0].type && args[1].type && args[2].type && args[3].type &&
-			IsDefaultPairAllocatorWithMutableKey(*args[3].type, *args[0].type, *args[1].type))
-		{
-			if (IsStdOneArgTemplate(*args[2].type, "less", *args[0].type))
-				ResizeTemplateArgs(c, 2);
-			else
-				ResizeTemplateArgs(c, 3);
-			return true;
-		}
-
-		return false;
+		if ((set || map) && args[0].type && args.back().type &&
+			IsStdOneArgTemplate(*args.back().type, "less", *args[0].type))
+			ResizeTemplateArgs(c, args.size() - 1);
+		return true;
 	}
 
 	bool ApplyBoostUnorderedTemplateRules(DemangledNamePart& c)
@@ -2034,35 +2003,20 @@ namespace
 		return changed;
 	}
 
-	bool ApplyBoostRules(DemangledQualifiedName& name)
+	bool ApplyBoostTemplateRules(const DemangledQualifiedName& name, size_t index, DemangledNamePart& component)
 	{
-		bool changed = false;
-		for (size_t i = 1; i < name.size(); i++)
-		{
-			if (name[i - 1].HasTemplateArguments() || name[i - 1].GetBase() != "boost")
-				continue;
-			if (ApplyBoostUnorderedTemplateRules(name[i]))
-				changed = true;
-		}
-
-		for (size_t i = 2; i < name.size(); i++)
-		{
-			if (name[i - 2].HasTemplateArguments() || name[i - 2].GetBase() != "boost" ||
-				name[i - 1].HasTemplateArguments())
-				continue;
-
-			if (name[i - 1].GetBase() == "container")
-			{
-				if (ApplyBoostContainerTemplateRules(name[i]))
-					changed = true;
-			}
-			else if (name[i - 1].GetBase() == "unordered")
-			{
-				if (ApplyBoostUnorderedTemplateRules(name[i]))
-					changed = true;
-			}
-		}
-		return changed;
+		size_t scope;
+		if (!IsBoostScope(name, &scope))
+			return false;
+		if (index == scope)
+			return ApplyBoostUnorderedTemplateRules(component);
+		if (index != scope + 1 || name[scope].HasTemplateArguments())
+			return false;
+		if (name[scope].GetBase() == "container")
+			return ApplyBoostContainerTemplateRules(component);
+		if (name[scope].GetBase() == "unordered")
+			return ApplyBoostUnorderedTemplateRules(component);
+		return false;
 	}
 
 	struct AbiTaggedName
@@ -2140,8 +2094,7 @@ namespace
 				simplifiedCurrent.SetBase(current.base);
 				if (ApplyStdTemplateRules(simplifiedCurrent) || ApplyConcreteStdAliasRules(simplifiedCurrent) ||
 					ApplyAbslTemplateRules(simplifiedCurrent) ||
-					ApplyBoostContainerTemplateRules(simplifiedCurrent) ||
-					ApplyBoostUnorderedTemplateRules(simplifiedCurrent))
+					ApplyBoostTemplateRules(name, i - 1, simplifiedCurrent))
 				{
 					const std::string_view simplifiedBase = AbiBaseName(simplifiedCurrent.GetBase());
 					if (simplifiedBase == previous.base || simplifiedBase == replacement)
@@ -2396,7 +2349,8 @@ DemangledTemplateSimplifier::SimplifyNameResult DemangledTemplateSimplifier::Sim
 	changed |= ApplyNamespaceRules(name);
 	changed |= ApplyStdRules(name);
 	changed |= ApplyAbslRules(name);
-	changed |= ApplyBoostRules(name);
+	for (size_t i = 1; i < name.size(); i++)
+		changed |= ApplyBoostTemplateRules(name, i, name[i]);
 	changed |= RewriteSimplifiedConstructorSegments(name);
 
 	result.changed = changed;

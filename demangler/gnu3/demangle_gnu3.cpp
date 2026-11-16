@@ -1717,13 +1717,16 @@ StringList DemangleGNU3::DemangleBaseUnresolvedName()
 		{
 			char op1 = m_reader.Read();
 			char op2 = m_reader.Read();
-			out.emplace_back(GetOperator(op1, op2));
+			auto op = GetOperator(op1, op2);
+			if (op.empty())
+				throw DemangleException();
+			out.emplace_back(op.front() >= 'a' && op.front() <= 'z' ? "operator " : "operator");
+			out.back() += op;
 			if (m_reader.ConsumeIf('I'))
 			{
 				ParamList args;
 				DemangleTemplateArgs(args);
 				out.back() = NameSegmentWithTemplateArgs(out.back(), std::move(args)).GetString();
-				PushType(DemangledTypeNode::NamedType(out));
 			}
 		}
 		else if (m_reader.PeekMatch("dn"))
@@ -1765,20 +1768,14 @@ DemangledTypeNode DemangleGNU3::DemangleUnresolvedType()
 	if (m_reader.ConsumeIf('T'))
 	{
 		type = DemangleTemplateSubstitution();
+		// The unresolved template parameter has a slot. Any arguments may
+		// contribute types, but the resulting qualifier is an expression name.
+		PushType(type);
 		if (m_reader.ConsumeIf('I'))
 		{
-			PushType(type);
 			ParamList args;
 			DemangleTemplateArgs(args);
 			ApplyTemplateArgs(type, std::move(args));
-			PushType(type);
-		}
-		else
-		{
-			// Template param used as scope qualifier (e.g. sr T_ name) is a substitution
-			// candidate: the compiler adds it to the main sub table so subsequent
-			// occurrences can use Sn_ instead of T_.
-			PushType(type);
 		}
 	}
 	else if (m_reader.Length() > 2 && (m_reader.ConsumeIf("Dt") || m_reader.ConsumeIf("DT")))
@@ -1787,6 +1784,7 @@ DemangledTypeNode DemangleGNU3::DemangleUnresolvedType()
 		if (!m_reader.ConsumeIf('E'))
 			throw DemangleException();
 		type = DemangledTypeNode::NamedType(name);
+		PushType(type);
 	}
 	else if (m_reader.ConsumeIf('S'))
 	{
@@ -2114,6 +2112,12 @@ string DemangleGNU3::DemangleExpression(DemangledTypeNode* outNode)
 		                                                                      # e.g. ~X or ~X<N-1>
 		*/
 		DemangledQualifiedName structuredName;
+		auto finishName = [&]() {
+			if (!gs.empty() && !structuredName.empty())
+				structuredName.front().SetBase(gs + structuredName.front().GetBase());
+			SetStructuredExpressionNode(outNode, structuredName);
+			return gs + out;
+		};
 		if (m_reader.ConsumeIf('N'))
 		{
 			// Standard form: N <unresolved-type> <qualifier-levels>+ E <base>
@@ -2130,22 +2134,15 @@ string DemangleGNU3::DemangleExpression(DemangledTypeNode* outNode)
 			do
 			{
 				string segName = DemangleSourceName();
-				const size_t segmentStart = out.size();
-				out.append(segName);
 				DemangledNamePart structuredSegment(segName);
-				// Push bare name (before template args) to substitution table.
-				PushType(DemangledTypeNode::NamedType(StringList{out}));
 				if (m_reader.ConsumeIf('I'))
 				{
 					ParamList args;
 					//<tmplate-args>
 					DemangleTemplateArgs(args);
 					structuredSegment = NameSegmentWithTemplateArgs(segName, std::move(args));
-					out.resize(segmentStart);
-					out += structuredSegment.GetString();
-					// Also push the template instantiation (name+args).
-					PushType(DemangledTypeNode::NamedType(StringList{out}));
 				}
+				out += structuredSegment.GetString();
 				structuredName.push_back(std::move(structuredSegment));
 				out += "::";
 			}while (!m_reader.ConsumeIf('E'));
@@ -2153,8 +2150,7 @@ string DemangleGNU3::DemangleExpression(DemangledTypeNode* outNode)
 			StringList baseName = DemangleBaseUnresolvedName();
 			out += JoinNameSegments(baseName);
 			AppendStructuredNameSegments(structuredName, baseName);
-			SetStructuredExpressionNode(outNode, structuredName);
-			return out;
+			return finishName();
 		}
 		if (IsAsciiDigit(m_reader.PeekOr()))
 		{
@@ -2164,28 +2160,22 @@ string DemangleGNU3::DemangleExpression(DemangledTypeNode* outNode)
 			// duty). Break out of the loop immediately after any qualifier with
 			// template-args rather than waiting for a standalone 'E'.
 			//
-			// A plain unresolved qualifier is an expression name. A template
-			// qualifier and its arguments can contribute substitutions.
+			// An unresolved qualifier is a <simple-id>. Parsing its template
+			// arguments can add types, but the qualifier itself has no slot.
 			bool hadTemplateArgs = false;
 			do
 			{
 				hadTemplateArgs = false;
 				string segName = DemangleSourceName();
-				const size_t segmentStart = out.size();
-				out.append(segName);
 				DemangledNamePart structuredSegment(segName);
 				if (m_reader.ConsumeIf('I'))
 				{
-					PushType(DemangledTypeNode::NamedType(out));
 					ParamList args;
 					DemangleTemplateArgs(args); // consumes the trailing 'E'
 					structuredSegment = NameSegmentWithTemplateArgs(segName, std::move(args));
-					out.resize(segmentStart);
-					out += structuredSegment.GetString();
-					// Also push the template instantiation.
-					PushType(DemangledTypeNode::NamedType(out));
 					hadTemplateArgs = true;
 				}
+				out += structuredSegment.GetString();
 				structuredName.push_back(std::move(structuredSegment));
 				out += "::";
 			}while (!hadTemplateArgs && m_reader.PeekOr() != 'E');
@@ -2196,8 +2186,7 @@ string DemangleGNU3::DemangleExpression(DemangledTypeNode* outNode)
 			StringList baseName = DemangleBaseUnresolvedName();
 			out += JoinNameSegments(baseName);
 			AppendStructuredNameSegments(structuredName, baseName);
-			SetStructuredExpressionNode(outNode, structuredName);
-			return out;
+			return finishName();
 		}
 		else
 		{
@@ -2219,9 +2208,8 @@ string DemangleGNU3::DemangleExpression(DemangledTypeNode* outNode)
 					DemangledNamePart structuredSegment = NameSegmentWithTemplateArgs(segName, args);
 					if (IsAsciiDigit(m_reader.PeekOr()))
 					{
-						// Another source name follows — intermediate qualifier.
-						// Push to the substitution table, mirroring what the
-						// N-prefix sr branch does for each nested qualifier.
+						// Keep the substitution for GCC's extension with an
+						// intermediate qualifier after the unresolved type.
 						string segment = NameSegmentWithTemplateArgs(segName, std::move(args)).GetString();
 						PushType(DemangledTypeNode::NamedType(out + segment));
 						out += segment + "::";
@@ -2232,8 +2220,7 @@ string DemangleGNU3::DemangleExpression(DemangledTypeNode* outNode)
 						// No more source names — this template-id is the final name.
 						out += NameSegmentWithTemplateArgs(segName, std::move(args)).GetString();
 						structuredName.push_back(std::move(structuredSegment));
-						SetStructuredExpressionNode(outNode, structuredName);
-						return out;
+						return finishName();
 					}
 				}
 				else
@@ -2241,17 +2228,15 @@ string DemangleGNU3::DemangleExpression(DemangledTypeNode* outNode)
 					// Plain source name with no template args — final base name.
 					out.append(segName);
 					structuredName.emplace_back(segName);
-					SetStructuredExpressionNode(outNode, structuredName);
-					return out;
+					return finishName();
 				}
 			}
 			// peek is not a digit: fall back for operator-names ("on") / destructor-names ("dn").
 			StringList baseName = DemangleBaseUnresolvedName();
 			out += JoinNameSegments(baseName);
 			AppendStructuredNameSegments(structuredName, baseName);
-			SetStructuredExpressionNode(outNode, structuredName);
 		}
-		return out;
+		return finishName();
 	}
 	default:
 		m_reader.UnRead(2);

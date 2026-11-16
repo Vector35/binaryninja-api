@@ -62,13 +62,6 @@ private:
 		NodeRef(std::nullptr_t) {}
 		NodeRef(TypeNodeRef typeRef): type(std::move(typeRef)) {}
 
-		static NodeRef EmptyTemplatePack()
-		{
-			NodeRef ref;
-			ref.emptyTemplatePack = true;
-			return ref;
-		}
-
 		static NodeRef TemplateParamPack(ParamList args)
 		{
 			NodeRef ref;
@@ -164,7 +157,7 @@ private:
 	_STD_STRING DemangleExpression(DemangledTypeNode* outNode = nullptr);
 	_STD_STRING DemanglePrimaryExpression();
 	NodeRef DemangleTemplateSubstitutionEntry(NodeRef* outTypeRef = nullptr);
-	bool TryDemangleTemplateParamExpressionPackExpansion(_STD_STRING& expr, bool& emptyPack);
+	bool TryDemangleTemplateParamExpressionPackExpansion(ParamList& args);
 	DemangledTypeNode DemangleName(bool* mayHaveImplicitThis = nullptr, bool* hasExplicitObjectParameter = nullptr);
 	DemangledTypeNode DemangleLocalName(bool* mayHaveImplicitThis, bool* hasExplicitObjectParameter);
 
@@ -184,7 +177,7 @@ private:
 	NodeRef PushType(DemangledTypeNode&& type);
 	NodeRef GetTypeRef(size_t ref);
 	const DemangledTypeNode& GetType(size_t ref);
-	bool AppendTemplateParamPackExpansion(ParamList& params, NodeRef expansion, bool functionParameter);
+	bool AppendTemplateParamPackExpansion(ParamList& params, const NodeRef& expansion, bool functionParameter);
 
 #ifdef GNUDEMANGLE_DEBUG
 	const DemangledTypeNode& GetTemplateType(size_t ref);

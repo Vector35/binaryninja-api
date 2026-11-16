@@ -314,6 +314,21 @@ namespace
 	}
 
 
+	string FormatSizeofPack(const DemangleGNU3::ParamList& args, Platform& platform)
+	{
+		string result = "sizeof...(";
+		for (size_t i = 0; i < args.size(); ++i)
+		{
+			if (!args[i].type)
+				throw DemangleException();
+			if (i != 0)
+				result += ", ";
+			result += args[i].type->GetString(platform);
+		}
+		return result + ")";
+	}
+
+
 	// Decode a big-endian hex string into a float or double.
 	// Returns the decimal string representation, or the raw hex with a type
 	// prefix if decoding fails or the result is NaN/Inf.
@@ -512,7 +527,7 @@ DemangleGNU3::NodeRef DemangleGNU3::GetTypeRef(size_t ref)
 {
 	if (ref >= m_substitute.size())
 		throw DemangleException();
-	if (m_substitute[ref].emptyTemplatePack || !m_substitute[ref])
+	if (!m_substitute[ref] && !m_substitute[ref].IsTemplateParamPack())
 		throw DemangleException();
 	return m_substitute[ref];
 }
@@ -758,28 +773,54 @@ DemangledTypeNode DemangleGNU3::DemangleType(bool memberType)
 	bool cnst = false, vltl = false, rstrct = false;
 	bool substitute = false;
 
+	auto transformPack = [](const NodeRef& pack, const auto& transform) {
+		ParamList elements;
+		elements.reserve(pack.templatePack->size());
+		for (const auto& element : *pack.templatePack)
+		{
+			if (!element.type)
+				throw DemangleException();
+			elements.push_back({element.name, DemangledTypeNode::CreateShared(transform(element.type))});
+		}
+		return pack.IsTemplateParamPackExpansion() ? NodeRef::TemplateParamPackExpansion(std::move(elements)) :
+			NodeRef::TemplateParamPack(std::move(elements));
+	};
+
 	DemangleCVQualifiers(cnst, vltl, rstrct);
 
 	// A function type includes its cv-qualifiers in a single substitution.
 	if ((cnst || vltl || rstrct) && m_reader.PeekOr() != 'F')
 	{
 		type = DemangleType();
-		if (cnst)
-			type.SetConst(true);
-		if (vltl)
-			type.SetVolatile(true);
-		if (rstrct)
-			type.SetPointerSuffixBits(1u << RestrictSuffix);
-		auto production = m_lastTypeRef.production;
-		if (cnst || vltl)
-			production = m_lastTypeRef.IsArray() ? TypeProduction::Array : TypeProduction::CvQualified;
-		typeRef = PushType(type, production);
+		auto qualify = [&](DemangledTypeNode qualified) {
+			if (cnst)
+				qualified.SetConst(true);
+			if (vltl)
+				qualified.SetVolatile(true);
+			if (rstrct)
+				qualified.AddPointerSuffix(RestrictSuffix);
+			return qualified;
+		};
+		if (m_lastTypeRef.IsTemplateParamPack())
+		{
+			typeRef = transformPack(m_lastTypeRef, [&](const TypeNodeRef& operand) { return qualify(*operand); });
+			m_substitute.emplace_back(typeRef);
+			type = typeRef ? *typeRef : DemangledTypeNode::VoidType();
+		}
+		else
+		{
+			type = qualify(std::move(type));
+			auto production = m_lastTypeRef.production;
+			if (cnst || vltl)
+				production = m_lastTypeRef.IsArray() ? TypeProduction::Array : TypeProduction::CvQualified;
+			typeRef = PushType(type, production);
+		}
 		typeRef.affectedByDeducedType = m_lastTypeRef.affectedByDeducedType;
 		m_lastTypeRef = typeRef;
 		return type;
 	}
 
-	const char typeCode = m_reader.Read();
+	char typeCode = m_reader.Read();
 	switch (typeCode)
 	{
 	case 'S':
@@ -854,6 +895,8 @@ DemangledTypeNode DemangleGNU3::DemangleType(bool memberType)
 		// trailing I<args>E — it belongs to the enclosing nested-name and will be
 		// processed by DemangleNestedName's 'I' case, which resolves forward refs.
 		substitute = !m_permitForwardTemplateRefs && !typeRef.IsTemplateParamPack();
+		if (!m_permitForwardTemplateRefs && typeRef.IsTemplateParamPack())
+			m_substitute.emplace_back(typeRef);
 		if (!m_permitForwardTemplateRefs && m_reader.ConsumeIf('I'))
 		{
 			if (substitute)
@@ -888,12 +931,36 @@ DemangledTypeNode DemangleGNU3::DemangleType(bool memberType)
 				m_nonCanonicalSubstitution = true;
 			seen |= bit;
 		}
-		if (childRef.affectedByDeducedType && !childRef.IsTemplateParamPack() &&
-			(kind == PointerReferenceType ? IsReferenceType(child) : child.GetClass() == VoidTypeClass))
-			throw DemangleException();
-		type = childRef ? DemangledTypeNode::PointerType(childRef, cnst, vltl, kind) :
-			DemangledTypeNode::PointerType(std::move(child), cnst, vltl, kind);
-		substitute = true;
+		auto makeIndirect = [&](TypeNodeRef operand) {
+			if (!operand)
+				throw DemangleException();
+			BNReferenceType refKind = kind;
+			const DemangledTypeNode* pointee;
+			BNReferenceType pointeeKind;
+			if (childRef.affectedByDeducedType && (refKind == PointerReferenceType ? IsReferenceType(*operand) :
+				operand->GetClass() == VoidTypeClass))
+				throw DemangleException();
+			if (refKind != PointerReferenceType && operand->GetPointerChildType(pointee, pointeeKind) &&
+				pointeeKind != PointerReferenceType)
+			{
+				// Reference collapsing: an lvalue reference wins over an rvalue one.
+				if (pointeeKind == ReferenceReferenceType)
+					refKind = ReferenceReferenceType;
+				operand = DemangledTypeNode::CreateSharedCopy(*pointee);
+			}
+			return DemangledTypeNode::PointerType(std::move(operand), cnst, vltl, refKind);
+		};
+		if (childRef.IsTemplateParamPack())
+		{
+			typeRef = transformPack(childRef, makeIndirect);
+			m_substitute.emplace_back(typeRef);
+			type = typeRef ? *typeRef : DemangledTypeNode::VoidType();
+		}
+		else
+		{
+			type = makeIndirect(childRef ? childRef.type : DemangledTypeNode::CreateShared(std::move(child)));
+			substitute = true;
+		}
 		break;
 	}
 	case 'C': //TODO:complex
@@ -1011,10 +1078,12 @@ DemangledTypeNode DemangleGNU3::DemangleType(bool memberType)
 			if (innerRef.IsTemplateParamPack())
 			{
 				typeRef = NodeRef::TemplateParamPackExpansion(*innerRef.templatePack);
+				m_substitute.emplace_back(typeRef);
 				type = typeRef ? *typeRef : DemangledTypeNode::VoidType();
 				break;
 			}
 			type = DemangledTypeNode::PostfixType(innerRef, "...");
+			substitute = true;
 			break;
 		}
 		case 't':
@@ -1210,12 +1279,14 @@ DemangledTypeNode DemangleGNU3::DemangleSubstitution(NodeRef* outTypeRef)
 		{
 			ref = GetTypeRef(number);
 		}
+		if (outTypeRef)
+			*outTypeRef = ref;
+		if (!ref)
+			return DemangledTypeNode::VoidType(); // An empty pack still occupies a substitution slot.
 		const DemangledTypeNode& resolved = *ref;
 		std::string_view lastName = LastTypeNameSegmentBase(resolved);
 		if (!lastName.empty())
 			m_lastName = lastName;
-		if (outTypeRef)
-			*outTypeRef = ref;
 		return resolved;
 	}
 	m_lastName = name.back();
@@ -1582,7 +1653,7 @@ DemangledTypeNode DemangleGNU3::DemangleUnqualifiedName()
 	{
 		string name;
 		name = "'lambda";
-		vector<DemangledTypeNode> lambdaParams;
+		ParamList lambdaParams;
 		// Generic lambdas encode 'auto' params as template params. Preserve any
 		// enclosing template substitutions, and synthesize lambda-local autos
 		// lazily only when a template-param reference does not resolve.
@@ -1593,9 +1664,12 @@ DemangledTypeNode DemangleGNU3::DemangleUnqualifiedName()
 		do
 		{
 			DemangledTypeNode param = DemangleType();
+			// An empty expansion also yields void, so handle packs first.
+			if (AppendTemplateParamPackExpansion(lambdaParams, m_lastTypeRef, false))
+				continue;
 			if (param.GetClass() == VoidTypeClass)
 				break;
-			lambdaParams.push_back(std::move(param));
+			lambdaParams.push_back({"", DemangledTypeNode::CreateShared(std::move(param))});
 		}while (m_reader.PeekOr() != 'E');
 		if (!m_reader.ConsumeIf('E'))
 			throw DemangleException();
@@ -1614,12 +1688,11 @@ DemangledTypeNode DemangleGNU3::DemangleUnqualifiedName()
 		{
 			if (i != 0)
 				name += ", ";
-			name += lambdaParams[i].GetString();
+			name += lambdaParams[i].type->GetString();
 		}
 		name += ")";
 		m_lastName = name;
 		outType = DemangledTypeNode::NamedType(name);
-		PushType(outType);
 		break;
 	}
 	case hash('U','b'): // Apple's block-literal extension: Ub [<number>] _
@@ -1893,19 +1966,33 @@ string DemangleGNU3::DemangleExpression(DemangledTypeNode* outNode)
 		return string(op) + "<" + castType + ">(" + castExpr + ")";
 	}
 	case hash('t','i'):
-	case hash('t','e'):
 	case hash('s','t'):
-	case hash('s','z'):
 	case hash('a','t'):
+		return string(GetOperator(elm1, elm2)) + "(" + DemangleTypeString() + ")";
+	case hash('t','e'):
+	case hash('s','z'):
 	case hash('a','z'):
 	case hash('n','x'):
-	case hash('s','Z'):
 		return string(GetOperator(elm1, elm2)) + "(" + DemangleExpression() + ")";
+	case hash('s','Z'):
+	{
+		if (!m_reader.ConsumeIf('T'))
+			return "sizeof...(" + DemangleExpression() + ")";
+		NodeRef pack = DemangleTemplateSubstitutionEntry();
+		if (pack.IsTemplateParamPack())
+			return FormatSizeofPack(*pack.templatePack, m_platform);
+		if (!pack)
+			throw DemangleException();
+		return "sizeof...(" + pack->GetString() + ")";
+	}
 	case hash('s','P'):
 	{
 		ParamList args;
+		bool oldTopLevel = m_topLevel;
+		m_topLevel = false;
 		DemangleTemplateArgs(args);
-		return "sizeof...(" + NameSegmentWithTemplateArgs("", std::move(args)).GetString() + ")...";
+		m_topLevel = oldTopLevel;
+		return FormatSizeofPack(args, m_platform);
 	}
 	case hash('s','p'):
 		return "(" + DemangleExpression() + ")...";
@@ -2258,46 +2345,34 @@ string DemangleGNU3::DemangleExpression(DemangledTypeNode* outNode)
 }
 
 
-bool DemangleGNU3::TryDemangleTemplateParamExpressionPackExpansion(string& expr, bool& emptyPack)
+bool DemangleGNU3::TryDemangleTemplateParamExpressionPackExpansion(ParamList& args)
 {
 	if (!m_reader.ConsumeIf("spT"))
 		return false;
 
 	NodeRef entry = DemangleTemplateSubstitutionEntry();
-	if (entry.emptyTemplatePack)
-	{
-		emptyPack = true;
-		return true;
-	}
-	if (!entry)
+	if (entry.IsTemplateParamPack())
+		args.insert(args.end(), entry.templatePack->begin(), entry.templatePack->end());
+	else if (entry)
+		args.push_back({"", entry.type});
+	else
 		throw DemangleException();
-
-	expr = entry->GetString();
 	return true;
 }
 
 
-// `expansion` is by value because some callers pass m_lastTypeRef, which the loop below overwrites.
-bool DemangleGNU3::AppendTemplateParamPackExpansion(ParamList& params, NodeRef expansion, bool functionParameter)
+bool DemangleGNU3::AppendTemplateParamPackExpansion(ParamList& params, const NodeRef& expansion, bool functionParameter)
 {
 	if (!expansion.IsTemplateParamPackExpansion())
 		return false;
-
-	if (expansion.emptyTemplatePack)
-	{
-		m_substitute.emplace_back(NodeRef::EmptyTemplatePack());
-		return true;
-	}
 
 	for (const auto& arg : *expansion.templatePack)
 	{
 		if (!arg.type)
 			throw DemangleException();
-		NodeRef paramRef = PushType(*arg.type);
-		m_lastTypeRef = paramRef;
 		if (functionParameter && !m_functionSubstitute.empty())
-			m_functionSubstitute.back().push_back(paramRef);
-		params.push_back({"", paramRef});
+			m_functionSubstitute.back().emplace_back(arg.type);
+		params.push_back(arg);
 	}
 	return true;
 }
@@ -2354,18 +2429,11 @@ bool DemangleGNU3::DemangleTemplateArg(ParamList& args)
 	}
 	case 'X':
 	{
-		string expr;
-		DemangledTypeNode exprNode;
-		bool haveExprNode = false;
-		bool emptyPack = false;
-		if (!TryDemangleTemplateParamExpressionPackExpansion(expr, emptyPack))
+		if (!TryDemangleTemplateParamExpressionPackExpansion(args))
 		{
-			expr = DemangleExpression(&exprNode);
-			haveExprNode = true;
-		}
-		if (!emptyPack)
-		{
-			if (!haveExprNode || exprNode.GetClass() == VoidTypeClass)
+			DemangledTypeNode exprNode;
+			string expr = DemangleExpression(&exprNode);
+			if (exprNode.GetClass() == VoidTypeClass)
 				exprNode = DemangledTypeNode::NamedType(expr);
 			args.push_back({"", DemangledTypeNode::CreateShared(std::move(exprNode))});
 		}

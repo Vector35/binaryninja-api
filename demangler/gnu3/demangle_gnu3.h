@@ -43,12 +43,20 @@ public:
 	using ParamList = _STD_VECTOR<DemangledTypeNode::Param>;
 	using TypeNodeRef = DemangledTypeNode::NodeRef;
 private:
+	// Preserve the grammar production independently of the instantiated type
+	// (e.g. T_ bound to an array, or a vector represented as an array node).
+	enum class TypeProduction : uint8_t { Other, CvQualified, Array, Function, MemberFunction, Undeduced, TemplateArray };
 	struct NodeRef
 	{
 		TypeNodeRef type;
 		std::shared_ptr<ParamList> templatePack;
+		size_t substitutionSlot = SIZE_MAX;
 		bool emptyTemplatePack = false;
 		bool templatePackExpansion = false;
+		TypeProduction production = TypeProduction::Other;
+		bool affectedByDeducedType = false;
+		bool completeNestedName = false;
+		uint8_t encodedIndirections = 0;
 
 		NodeRef() = default;
 		NodeRef(std::nullptr_t) {}
@@ -85,6 +93,14 @@ private:
 		}
 
 		explicit operator bool() const { return type != nullptr; }
+		[[nodiscard]] bool IsArray() const
+		{
+			return production == TypeProduction::Array || production == TypeProduction::TemplateArray;
+		}
+		[[nodiscard]] bool CanBeParameter() const
+		{
+			return production == TypeProduction::Other || production == TypeProduction::TemplateArray;
+		}
 		[[nodiscard]] bool IsTemplateParamPack() const { return templatePack != nullptr; }
 		[[nodiscard]] bool IsTemplateParamPackExpansion() const { return templatePackExpansion; }
 		DemangledTypeNode& operator*() const { return *type; }
@@ -101,6 +117,14 @@ private:
 	DemangleReader m_reader{m_mangledName, MAX_DEMANGLE_NODE_LENGTH, false};
 	std::reference_wrapper<BN::Platform> m_platform;
 	NodeRefList m_substitute;
+	// Clang ABI compatibility through version 6 assigns substitution slots
+	// to auto and decltype(auto), which the current ABI treats as built-ins.
+	bool m_numberDeducedTypes = false;
+	size_t m_firstDeducedTypeSlot = SIZE_MAX;
+	bool m_referencedDeducedTypeSlot = false;
+	bool m_hasDeclaredTemplateArgument = false;
+	bool m_nonCanonicalSubstitution = false;
+	bool m_unscopedNestedTemplate = false;
 	NodeRefList m_templateSubstitute;
 	_STD_VECTOR<NodeRefList> m_functionSubstitute;
 	NodeRef m_lastTypeRef;
@@ -116,7 +140,6 @@ private:
 	// template params. m_pendingForwardRefs records those nodes so that
 	// ResolveForwardTemplateRefs() can replace their contents once args are known.
 	bool m_permitForwardTemplateRefs;
-	bool m_inLocalName;
 	size_t m_nestingDepth;
 	struct ForwardRef
 	{
@@ -149,14 +172,15 @@ private:
 	DemangledTypeNode DemangleSubstitution(NodeRef* outTypeRef = nullptr);
 	DemangledTypeNode DemangleTemplateSubstitution(NodeRef* outTypeRef = nullptr);
 	void DemangleTemplateParamDecl();
-	bool DemangleTemplateArg(ParamList& args, bool* hadNonTypeArg = nullptr);
-	void DemangleTemplateArgs(ParamList& args, bool* hadNonTypeArg = nullptr);
+	bool DemangleTemplateArg(ParamList& args);
+	void DemangleTemplateArgs(ParamList& args);
+	DemangledTypeNode DemangleParameterType();
 	DemangledTypeNode DemangleFunction(bool cnst, bool vltl);
-	DemangledTypeNode DemangleType();
+	DemangledTypeNode DemangleType(bool memberType = false);
 	int64_t DemangleNumber();
-	DemangledTypeNode DemangleNestedName(bool* allTypeTemplateArgs = nullptr, bool pushBareTemplatePrefix = true);
+	DemangledTypeNode DemangleNestedName();
 	void PushEmptyTemplateParamSubstitution();
-	NodeRef PushType(const DemangledTypeNode& type);
+	NodeRef PushType(const DemangledTypeNode& type, TypeProduction production = TypeProduction::Other);
 	NodeRef PushType(DemangledTypeNode&& type);
 	NodeRef GetTypeRef(size_t ref);
 	const DemangledTypeNode& GetType(size_t ref);
@@ -169,7 +193,13 @@ private:
 
 public:
 	DemangleGNU3(BN::Platform& platform, _STD_STRING mangledName);
-	void Reset(BN::Platform& platform, _STD_STRING mangledName);
+	void Reset(BN::Platform& platform, _STD_STRING mangledName, bool numberDeducedTypes = false);
+	[[nodiscard]] bool HasNonCanonicalSubstitution() const { return m_nonCanonicalSubstitution; }
+	[[nodiscard]] bool UsedUnscopedNestedTemplate() const { return m_unscopedNestedTemplate; }
+	[[nodiscard]] bool MayUseLegacyDeducedTypeSlots() const
+	{
+		return m_referencedDeducedTypeSlot && !m_hasDeclaredTemplateArgument;
+	}
 	DemangledTypeNode DemangleSymbol(
 		StringList& varName, bool simplifyTemplates = false, bool recoverImplicitThis = true);
 	[[nodiscard]] std::string_view RemainingInput() const

@@ -58,6 +58,7 @@ public:
 		DemangledTypeNode type;
 		BNMemberAccess access;
 		BNMemberScope scope;
+		bool hasType = true;
 	};
 
 private:
@@ -163,7 +164,7 @@ private:
 	void DemangleSymbolName(NameList& name, BNNameType& nameType, BackrefList& backrefs);
 	void AppendLocalScope(NameList& nameList, BackrefList& nameBackrefList, uint64_t scopeOrdinal);
 	bool TryAppendLocalScopeAt(NameList& nameList, BackrefList& nameBackrefList, const char* encodedNumberStart);
-	[[nodiscard]] _STD_STRING FormatTypeAndName(const DemangledTypeNode& type, const NameList& name) const;
+	[[nodiscard]] _STD_STRING FormatTypeAndName(const DemangleContext& context) const;
 	DemangledTypeNode CheckedArrayType(DemangledTypeNode elementType, const _STD_VECTOR<uint64_t>& extents);
 	enum class TypeBackrefMode
 	{

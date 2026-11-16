@@ -271,9 +271,12 @@ void Demangle::RewriteTemplateBackrefName(NameList& typeName, const BackrefList&
 	}
 }
 
-_STD_STRING Demangle::FormatTypeAndName(const DemangledTypeNode& type, const NameList& name) const
+_STD_STRING Demangle::FormatTypeAndName(const DemangleContext& context) const
 {
-	StringList nameSegments = FinalizeNameList(name);
+	if (!context.hasType)
+		return JoinNameList(context.name);
+	const auto& type = context.type;
+	StringList nameSegments = FinalizeNameList(context.name);
 	Platform& platform = GetRenderingPlatform();
 	if (type.GetNameType() == OperatorReturnTypeNameType)
 	{
@@ -315,7 +318,7 @@ DemangledTypeNode Demangle::DemangleReferencedSymbolValue(BackrefList& varList)
 
 	auto context = DemangleSymbol(symbolBackrefs);
 	varList = symbolBackrefs;
-	_STD_STRING value = "&" + FormatTypeAndName(context.type, context.name);
+	_STD_STRING value = "&" + FormatTypeAndName(context);
 	return DemangledTypeNode::NamedType(UnknownNamedTypeClass, StringList{value});
 }
 
@@ -616,7 +619,7 @@ DemangledTypeNode Demangle::DemangleVarType(BackrefList& varList, bool isReturn,
 			BackrefList symbolBackrefs = varList;
 			auto context = DemangleSymbol(symbolBackrefs);
 			varList = symbolBackrefs;
-			_STD_STRING value = "{" + FormatTypeAndName(context.type, context.name);
+			_STD_STRING value = "{" + FormatTypeAndName(context);
 
 			// Read adjustment number(s) — NOT $-prefixed, just raw numbers.
 			int adjustments = (kind == 'H') ? 1 : (kind == 'I') ? 2 : 3;
@@ -1114,6 +1117,13 @@ void Demangle::DemangleNameTypeRtti(BNNameType& classFunctionType,
 		for (int i = 0; i < 4; i++)
 		{
 			int64_t num = DecodeEncodedSignedNumber();
+			// The VBPtr offset is signed. The non-virtual offset, VBTable
+			// offset and flags occupy unsigned 32-bit descriptor fields.
+			const bool inRange = i == 1
+				? (num >= std::numeric_limits<int32_t>::min() && num <= std::numeric_limits<int32_t>::max())
+				: (num >= 0 && num <= std::numeric_limits<uint32_t>::max());
+			if (!inRange)
+				throw DemangleException("RTTI base class descriptor field exceeds its 32-bit range");
 			if (i > 0)
 			{
 				out += ", ";
@@ -1220,9 +1230,6 @@ void Demangle::DemangleTypeNameLookup(_STD_STRING& out, BNNameType& functionType
 		case 'V': functionType = OperatorDeleteArrayNameType; break;
 		case 'X': functionType = PlacementDeleteClosureNameType; break;
 		case 'Y': functionType = PlacementDeleteClosureArrayNameType; break;
-		case 'Q': // Fallthrough
-		case 'W': // Fallthrough
-		case 'Z': functionType = NoNameType; break;
 		case '_':
 		{
 			MSVC_TRACE("  {}: '{}'", __FUNCTION__, m_reader.GetRaw());
@@ -2490,7 +2497,7 @@ Demangle::DemangleContext Demangle::DemangleSymbol(BackrefList& backrefList)
 	{
 		_STD_STRING hash = EscapeDemangledName(m_reader.ReadUntil('@'));
 		NameList md5Name = { MakeNameSegment("??@" + hash + "@") };
-		return { std::move(md5Name), DemangledTypeNode::VoidType(), NoAccess, NoScope };
+		return { std::move(md5Name), DemangledTypeNode::VoidType(), NoAccess, NoScope, false };
 	}
 
 	// Special intrinsics dispatched at the top level (matches LLVM's
@@ -2522,29 +2529,19 @@ Demangle::DemangleContext Demangle::DemangleSymbol(BackrefList& backrefList)
 		return finishContext();
 	}
 
-	// ??__J (local static thread guard) and local-scope ??_B guards are
-	// variables, not functions. The storage marker is '4' (not visible) or '5'
-	// (visible). Some local guard names then carry a one-digit local ordinal
-	// instead of a type encoding, e.g. `...@51` -> `{2}`.
-	char nextSymbolByte = m_reader.PeekOr();
-	if ((classFunctionType == LocalStaticThreadGuardNameType)
-		|| (classFunctionType == LocalStaticGuardNameType && m_reader.Length() >= 2
-			&& (nextSymbolByte == '4' || nextSymbolByte == '5')
-			&& m_reader.PeekAt(1) >= '0' && m_reader.PeekAt(1) <= '9'))
+	// Local static guards use 4IA for non-visible storage or 5 for
+	// visible storage, followed by an optional encoded scope index.
+	if (classFunctionType == LocalStaticThreadGuardNameType || classFunctionType == LocalStaticGuardNameType)
 	{
-		if (m_reader.Length() == 0)
-			throw DemangleException("Truncated local static guard");
-		char next = m_reader.Read();
-		if (next != '4' && next != '5')
-			throw DemangleException("local static guard requires variable storage class ('4' or '5'), got '" + _STD_STRING(1, next) + "'");
-		if (char next = m_reader.PeekOr(); next >= '0' && next <= '9')
+		if (!m_reader.ConsumeIf("4IA") && !m_reader.ConsumeIf('5'))
+			throw DemangleException("Invalid local static guard storage");
+		if (m_reader.Length() != 0)
 		{
-			int64_t guardOrdinal = m_reader.Read() - '0' + 1;
-			AppendToLastNameSegment(varName, "{" + to_string(guardOrdinal) + "}");
-			setContext(DemangledTypeNode::IntegerType(4, false), NoAccess, NoScope);
-			return finishContext();
+			uint64_t guardOrdinal = DecodeEncodedUnsignedNumber();
+			if (guardOrdinal != 0)
+				AppendToLastNameSegment(varName, "{" + to_string(guardOrdinal) + "}");
 		}
-		setContext(DemangleData(backrefList), NoAccess, NoScope);
+		setContext(DemangledTypeNode::IntegerType(4, false), NoAccess, NoScope);
 		return finishContext();
 	}
 
@@ -2603,18 +2600,15 @@ Demangle::DemangleContext Demangle::DemangleSymbol(BackrefList& backrefList)
 	{
 		if (m_reader.ConsumeIf('B'))
 		{
-			// Vcall thunk: $B<encoded_offset><calling_convention><this_type>
+			// Vcall thunk: $B<encoded_offset>A<calling_convention>.
+			// There is no function signature in this encoding.
 			uint64_t offset = DecodeEncodedUnsignedNumber();
-			if (varName.empty())
-				throw DemangleException("Vcall thunk missing name");
+			if (varName.empty() || !m_reader.ConsumeIf('A'))
+				throw DemangleException("Invalid vcall thunk");
+			DemangleCallingConvention();
 			varName.back() = MakeNameSegment("`vcall'{" + to_string(offset) + ", {flat}}'");
-			// Consume calling convention char + this-type flag char
-			if (m_reader.Length() >= 1)
-				m_reader.Consume(); // calling convention (A=cdecl, etc.)
-			char next = m_reader.PeekOr();
-			if (next != '\0' && next != '@')
-				m_reader.Consume(); // this-type flag
 			setContext(DemangledTypeNode::VoidType(), NoAccess, NoScope);
+			context.hasType = false;
 			break;
 		}
 		int funcClass = VirtualThunkFunctionClass;
@@ -2653,7 +2647,8 @@ DemanglerResult Demangle::Finalize()
 	}
 
 	DemanglerResult result;
-	result.type = context.type.Finalize(m_config.GetPlatform());
+	if (context.hasType)
+		result.type = context.type.Finalize(m_config.GetPlatform());
 	result.name = QualifiedName(FinalizeNameList(context.name));
 	return result;
 }

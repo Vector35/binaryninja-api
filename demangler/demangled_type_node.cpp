@@ -514,11 +514,12 @@ DemangledTypeNode DemangledTypeNode::FunctionType(DemangledTypeNode retType,
 
 
 DemangledTypeNode DemangledTypeNode::FunctionType(NodeRef retType,
-	std::nullptr_t, vector<Param> params)
+	std::nullptr_t, vector<Param> params, bool nameIncludesReturnType)
 {
 	DemangledTypeNode n;
 	FunctionPayload payload;
 	payload.returnType = std::move(retType);
+	payload.nameIncludesReturnType = nameIncludesReturnType;
 	payload.params = std::move(params);
 	n.m_payload = std::move(payload);
 	return n;
@@ -1057,6 +1058,7 @@ bool DemangledTypeNode::IsStructurallyEqual(const DemangledTypeNode& other) cons
 	{
 		auto otherPayload = std::get_if<FunctionPayload>(&other.m_payload);
 		return otherPayload && payload->callingConventionName == otherPayload->callingConventionName &&
+			payload->nameIncludesReturnType == otherPayload->nameIncludesReturnType &&
 			typePtrsEqual(payload->returnType, otherPayload->returnType) &&
 			typePtrsEqual(payload->implicitThisParameterType, otherPayload->implicitThisParameterType) &&
 			paramsEqual(payload->params, otherPayload->params);
@@ -1253,7 +1255,7 @@ void DemangledTypeNode::AppendBeforeName(string& out, const DemangledTypeNode* p
 	{
 		const auto& payload = std::get<FunctionPayload>(m_payload);
 		// Return type before name
-		if (payload.returnType)
+		if (payload.returnType && !payload.nameIncludesReturnType)
 		{
 			if (!out.empty() && out.back() != ' ' && out.back() != '(')
 				out += ' ';
@@ -1470,7 +1472,7 @@ void DemangledTypeNode::AppendAfterName(string& out, const DemangledTypeNode* pa
 			DemangledReferenceBit | DemangledLvalueBit)) != 0)
 			AppendPointerSuffix(out);
 		// Return type's after-name tokens
-		if (payload.returnType)
+		if (payload.returnType && !payload.nameIncludesReturnType)
 			payload.returnType->AppendAfterName(out, this, platform);
 		break;
 	}
@@ -1692,9 +1694,13 @@ Ref<Type> DemangledTypeNode::Finalize(Platform& platform) const
 			if (auto resolvedCallingConvention = ResolveCallingConvention(payload.callingConventionName, platform))
 				callingConvention = Confidence<Ref<CallingConvention>>(resolvedCallingConvention, BN_FULL_CONFIDENCE);
 		}
-		TypeBuilder tb = TypeBuilder::FunctionType(
-			retType->WithConfidence(retTypeConfidence), callingConvention, finalParams,
-			Confidence<bool>(false, 0));
+		// Creating a function with an omitted return type suppresses its display.
+		// A conversion operator still has a known return value for analysis.
+		ReturnValue returnValue(retType->WithConfidence(retTypeConfidence));
+		TypeBuilder tb = TypeBuilder::FunctionType(payload.nameIncludesReturnType ? ReturnValue() : returnValue,
+			callingConvention, finalParams, Confidence<bool>(false, 0));
+		if (payload.nameIncludesReturnType)
+			tb.SetReturnValue(returnValue);
 		tb.SetConst(m_const);
 		tb.SetVolatile(m_volatile);
 		AddPointerSuffixes(tb);

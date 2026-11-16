@@ -3216,13 +3216,19 @@ DemangledTypeNode DemangleGNU3::DemangleSymbol(
 	if (simplifyTemplates)
 		DemangledTemplateSimplifier::SimplifyTypeNodeInPlace(type);
 	DemangledQualifiedName enclosingName = type.GetName();
+	NodeRef conversionType = enclosingName.empty() ? nullptr : enclosingName.back().GetBaseTypeSuffix();
 	varName = type.RenderTypeNameSegments(m_platform);
 	BNNameType nameType = type.GetNameType();
 	mayHaveImplicitThis = recoverImplicitThis && mayHaveImplicitThis && !IsStaticOnlyMemberFunction(nameType) &&
 		!IsDirectAnonymousNamespaceFunction(enclosingName) && enclosingName.size() > 1;
 	if (mayHaveImplicitThis)
 		enclosingName.pop_back();
-	if (m_isOperatorOverload ||
+	if (conversionType)
+	{
+		// The conversion target in the name is also the function's return type.
+		returnTypeRef = conversionType;
+	}
+	else if (m_isOperatorOverload ||
 		nameType == ConstructorNameType ||
 		nameType == DestructorNameType ||
 		nameType == OperatorDeleteNameType ||
@@ -3317,7 +3323,7 @@ DemangledTypeNode DemangleGNU3::DemangleSymbol(
 	}
 	if (!returnTypeRef)
 		returnTypeRef = DemangledTypeNode::CreateShared(std::move(returnType));
-	type = DemangledTypeNode::FunctionType(returnTypeRef, nullptr, std::move(params));
+	type = DemangledTypeNode::FunctionType(returnTypeRef, nullptr, std::move(params), static_cast<bool>(conversionType));
 	if (mayHaveImplicitThis)
 	{
 		auto thisType = DemangledTypeNode::NamedType(StructNamedTypeClass, std::move(enclosingName));

@@ -76,6 +76,7 @@ public:
 		bool spaceAfterComma = false);
 
 	[[nodiscard]] const _STD_STRING& GetBase() const { return m_base; }
+	[[nodiscard]] const std::shared_ptr<DemangledTypeNode>& GetBaseTypeSuffix() const { return m_baseTypeSuffix; }
 	void SetBase(_STD_STRING base) { m_base = std::move(base); }
 	void AppendBase(const _STD_STRING& suffix) { m_base += suffix; }
 	void AppendBase(std::string_view suffix)
@@ -150,7 +151,7 @@ public:
 	static DemangledTypeNode FunctionType(DemangledTypeNode retType,
 		std::nullptr_t, _STD_VECTOR<Param> params);
 	static DemangledTypeNode FunctionType(NodeRef retType,
-		std::nullptr_t, _STD_VECTOR<Param> params);
+		std::nullptr_t, _STD_VECTOR<Param> params, bool nameIncludesReturnType = false);
 	static DemangledTypeNode NamedType(BNNamedTypeReferenceClass cls,
 		StringList nameSegments, size_t width = 0, bool isSigned = false);
 	static DemangledTypeNode NamedType(BNNamedTypeReferenceClass cls,
@@ -259,6 +260,8 @@ private:
 		_STD_VECTOR<Param> params;
 		NodeRef implicitThisParameterType;
 		BNCallingConventionName callingConventionName = NoCallingConvention;
+		// GNU3 conversion operator names include their complete target declarator.
+		bool nameIncludesReturnType = false;
 	};
 
 	struct NamedTypePayload

@@ -2711,6 +2711,7 @@ DemangledTypeNode DemangleGNU3::DemangleLocalName(bool* mayHaveImplicitThis, boo
 	}
 	else
 	{
+		varName.emplace_back("string literal");
 		type = DemangledTypeNode::NamedType(varName);
 		m_templateSubstitute = std::move(savedTemplateSubstitute);
 		m_topLevel = oldTopLevel;
@@ -2882,83 +2883,59 @@ DemangledTypeNode DemangleGNU3::DemangleSymbol(
 			m_topLevel = false;
 			DemangledTypeNode t = DemangleSymbol(name, simplifyTemplates);
 			m_topLevel = oldTopLevel;
-			return DemangledTypeNode::NamedType(StringList{JoinNameSegments(name) + " [transaction clone]" + t.GetStringAfterName(m_platform)});
+			string suffix = kind == 't' ? " [transaction clone]" : " [non-transaction clone]";
+			return DemangledTypeNode::NamedType(StringList{
+				JoinNameSegments(name) + suffix + t.GetStringAfterName(m_platform)});
 		}
 		case 'V':
 		{
-			// Disambiguate: Intel Vector Function ABI (_ZGV<isa>...) vs guard variable (_ZGV<symbol>).
-			// Intel Vector ABI isa codes: b c d e x y Y z Z
-			// Guard variable encoding starts with: N (nested), L (local), S (substitution), digit, etc.
-			char peekChar = m_reader.PeekOr();
-			bool isVectorABI = (peekChar == 'b' || peekChar == 'c' || peekChar == 'd' || peekChar == 'e' ||
-			                    peekChar == 'x' || peekChar == 'y' || peekChar == 'Y');
-			// 'z'/'Z' are ambiguous: also used as Z-local-name prefix in guard variables
-			// (e.g. _ZGVZN1A1BEvE1A = guard variable for A::B()::A).
-			// Disambiguate by verifying the full Vector ABI parameter pattern:
-			// <isa><mask(M|N)><vlen(digits)><vparams><'_'>  where vparams are only
-			// from {v, l, u, R, L, s, 0-9} and are immediately followed by '_'.
-			// A guard variable's inner symbol would have source-name chars (e.g. 'm', 'a', etc.)
-			// that don't appear in valid vparameter sequences.
-			if (!isVectorABI && (peekChar == 'z' || peekChar == 'Z'))
-			{
-				_STD_STRING ahead = m_reader.PeekString(std::min(static_cast<size_t>(32), m_reader.Length()));
-				if (ahead.size() >= 3 && (ahead[1] == 'M' || ahead[1] == 'N'))
+			// Both a local Itanium guard variable and Intel's ZMM encoding can
+			// start with GVZN followed by digits. Prefer a complete <local-name>
+			// over the vector spelling when both interpretations are possible.
+			auto demangleGuard = [&](DemangleGNU3& parser) {
+				string guard = "guard_variable_for_" + parser.DemangleName().GetString(m_platform);
+				// A compiler suffix can follow the guarded object's name, just as
+				// it can follow a function's encoding.
+				const auto suffix = parser.RemainingInput();
+				if (suffix.starts_with('.'))
 				{
-					size_t pos = 2;
-					while (pos < ahead.size() && IsAsciiDigit(ahead[pos]))
-						pos++;
-					if (pos > 2) // had at least one vlen digit
-					{
-						// Scan through vparameter chars; valid ones are v/l/u/R/L and
-						// optional stride digits/'s'. Anything else means guard variable.
-						bool allVparam = true;
-						while (pos < ahead.size() && ahead[pos] != '_')
-						{
-							char c = ahead[pos];
-							if (c == 'v' || c == 'l' || c == 'u' || c == 'R' ||
-							    c == 'L' || c == 's' || IsAsciiDigit(c))
-								pos++;
-							else
-							{
-								allVparam = false;
-								break;
-							}
-						}
-						isVectorABI = allVparam && pos < ahead.size() && ahead[pos] == '_';
-					}
+					guard += " " + EscapeDemangledName(suffix);
+					parser.m_reader.Consume(suffix.size());
+				}
+				else if (!suffix.empty() && !suffix.starts_with('@'))
+					throw DemangleException();
+				varName.push_back(std::move(guard));
+				return DemangledTypeNode::IntegerType(1, false);
+			};
+			const char isaCode = m_reader.PeekOr();
+			if (isaCode == 'Z')
+			{
+				DemangleGNU3 local(m_platform.get(), string(m_reader.GetRaw(), m_reader.Length()));
+				local.m_nestingDepth = m_nestingDepth;
+				local.m_numberDeducedTypes = m_numberDeducedTypes;
+				std::optional<DemangledTypeNode> guardType;
+				try
+				{
+					guardType = demangleGuard(local);
+				}
+				catch (const DemangleException&)
+				{
+					// No complete local name. Try the vector encoding below.
+				}
+				m_referencedDeducedTypeSlot |= local.m_referencedDeducedTypeSlot;
+				m_hasDeclaredTemplateArgument |= local.m_hasDeclaredTemplateArgument;
+				if (guardType)
+				{
+					m_nonCanonicalSubstitution |= local.m_nonCanonicalSubstitution;
+					m_unscopedNestedTemplate |= local.m_unscopedNestedTemplate;
+					m_reader.Consume(m_reader.Length() - local.m_reader.Length());
+					return std::move(*guardType);
 				}
 			}
+			const bool isVectorABI = isaCode == 'b' || isaCode == 'c' || isaCode == 'd' || isaCode == 'e' ||
+				isaCode == 'x' || isaCode == 'y' || isaCode == 'Y' || isaCode == 'z' || isaCode == 'Z';
 			if (!isVectorABI)
-			{
-				// Guard variable (original behavior)
-				DemangledTypeNode t = DemangleSymbol(name, simplifyTemplates);
-				varName.push_back("guard_variable_for_" + t.GetTypeAndName(name, m_platform));
-				type = DemangledTypeNode::IntegerType(1, false);
-				if (m_reader.Length() == 0)
-					return type;
-				//function parameters
-				string paramList;
-				paramList += "(";
-				bool first = true;
-				do
-				{
-					if (m_reader.ConsumeIf('v'))
-					{
-						break;
-					}
-					if (!first)
-						paramList += ", ";
-					paramList += DemangleTypeString();
-				}while (m_reader.PeekOr() != 'E');
-				if (!m_reader.ConsumeIf('E'))
-					throw DemangleException();
-				varName.back() += paramList + ")";
-				varName.emplace_back(DemangleSourceName());
-
-				return type;
-			}
-
-
+				return demangleGuard(*this);
 
 			// Intel Vector Function ABI:
 			// GV <isa> <mask> <vlen> <vparameters> '_' <routine_name>
@@ -2969,8 +2946,8 @@ DemangledTypeNode DemangleGNU3::DemangleSymbol(
 			switch (isa)
 			{
 			case 'b': isaName = "SSE2"; break;
-			case 'c': isaName = "SSE4.2"; break;
-			case 'd': isaName = "AVX"; break;
+			case 'c': isaName = "AVX"; break;
+			case 'd': isaName = "AVX2"; break;
 			case 'e': isaName = "AVX512"; break;
 			case 'x': isaName = "SSE2"; break;
 			case 'y': isaName = "AVX"; break;

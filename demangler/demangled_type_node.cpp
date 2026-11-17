@@ -887,6 +887,17 @@ void DemangledTypeNode::SetCallingConventionName(BNCallingConventionName cc)
 }
 
 
+void DemangledTypeNode::SetNoexcept(bool isNoexcept)
+{
+	if (auto payload = std::get_if<FunctionPayload>(&m_payload))
+	{
+		payload->isNoexcept = isNoexcept;
+		return;
+	}
+	BN_ASSERT(false && "SetNoexcept called for non-function demangled type");
+}
+
+
 bool DemangledTypeNode::HasTemplateArguments() const
 {
 	if (const auto* payload = std::get_if<NamedTypePayload>(&m_payload))
@@ -1058,6 +1069,7 @@ bool DemangledTypeNode::IsStructurallyEqual(const DemangledTypeNode& other) cons
 	{
 		auto otherPayload = std::get_if<FunctionPayload>(&other.m_payload);
 		return otherPayload && payload->callingConventionName == otherPayload->callingConventionName &&
+			payload->isNoexcept == otherPayload->isNoexcept &&
 			payload->nameIncludesReturnType == otherPayload->nameIncludesReturnType &&
 			typePtrsEqual(payload->returnType, otherPayload->returnType) &&
 			typePtrsEqual(payload->implicitThisParameterType, otherPayload->implicitThisParameterType) &&
@@ -1471,6 +1483,8 @@ void DemangledTypeNode::AppendAfterName(string& out, const DemangledTypeNode* pa
 		if ((m_pointerSuffixBits & (DemangledUnalignedBit | DemangledRestrictBit |
 			DemangledReferenceBit | DemangledLvalueBit)) != 0)
 			AppendPointerSuffix(out);
+		if (payload.isNoexcept)
+			out += " noexcept";
 		// Return type's after-name tokens
 		if (payload.returnType && !payload.nameIncludesReturnType)
 			payload.returnType->AppendAfterName(out, this, platform);

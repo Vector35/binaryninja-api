@@ -214,7 +214,7 @@ private:
 	_STD_STRING DecodeEncodedNumberLiteral();
 	char DemangleChar();
 	void DemangleModifiers(bool& _const, bool& _volatile, bool& isMember);
-	uint8_t DemanglePointerSuffix();
+	uint8_t DemanglePointerSuffix(bool allowFunctionRefQualifier = false);
 	void DemangleVariableList(_STD_VECTOR<DemangledTypeNode::Param>& paramList, BackrefList& varList, bool typeBackrefs = true);
 	void DemangleTypeNameLookup(_STD_STRING& out, BNNameType& functionType);
 	bool TryDemangleWinRTEscapedScopeName(NameList& nameList, BackrefList& nameBackrefList);

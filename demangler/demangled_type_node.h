@@ -199,6 +199,7 @@ public:
 	void SetReturnTypeConfidence(uint8_t c) { m_returnTypeConfidence = c; }
 	[[nodiscard]] uint8_t GetReturnTypeConfidence() const { return m_returnTypeConfidence; }
 	void SetCallingConventionName(BNCallingConventionName cc);
+	void SetNoexcept(bool isNoexcept);
 	void SetNTRType(BNNamedTypeReferenceClass cls);
 	void SetImplicitThisParameter(DemangledTypeNode type);
 
@@ -260,6 +261,8 @@ private:
 		_STD_VECTOR<Param> params;
 		NodeRef implicitThisParameterType;
 		BNCallingConventionName callingConventionName = NoCallingConvention;
+		// Preserves the exception specification when rendering template argument names.
+		bool isNoexcept = false;
 		// GNU3 conversion operator names include their complete target declarator.
 		bool nameIncludesReturnType = false;
 	};

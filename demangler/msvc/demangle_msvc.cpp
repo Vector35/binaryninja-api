@@ -407,7 +407,7 @@ DemangledTypeNode Demangle::DemangleVarType(BackrefList& varList, bool isReturn,
 	case 'K': return DemangledTypeNode::IntegerType(4, false, "unsigned long");
 	case 'M': return DemangledTypeNode::FloatType(4);
 	case 'N': return DemangledTypeNode::FloatType(8);
-	case 'O': return DemangledTypeNode::FloatType(10, "long double");
+	case 'O': return DemangledTypeNode::FloatType(8, "long double"); // MSVC long double is binary64.
 	case 'P': // *
 		typeClass = PointerTypeClass;
 		refType = PointerReferenceType;
@@ -529,7 +529,7 @@ DemangledTypeNode Demangle::DemangleVarType(BackrefList& varList, bool isReturn,
 		// something sensible (rather than a `<FAILED>` demangle) even though
 		// the underlying type is not expressible as a Binary Ninja Type.
 		case 'P': newType = DemangledTypeNode::NamedType(UnknownNamedTypeClass, StringList{"auto"}); break;
-		case 'Q': newType = DemangledTypeNode::IntegerType(1, true, "char8_t"); break; // C++20 char8_t
+		case 'Q': newType = DemangledTypeNode::IntegerType(1, false, "char8_t"); break;
 		case 'T': newType = DemangledTypeNode::NamedType(UnknownNamedTypeClass, StringList{"decltype(auto)"}); break;
 		// NOTE: `_X` and `_Y` were previously mapped to coclass/cointerface
 		// here, but those encodings are not emitted by any real toolchain.
@@ -561,14 +561,10 @@ DemangledTypeNode Demangle::DemangleVarType(BackrefList& varList, bool isReturn,
 		}
 		else if (m_reader.ConsumeIf("$A"))
 		{
-			char num = m_reader.Read();
-			if (num >= '6' && num <= '9')
-			{
-				// For member function types (8/9), skip the class scope marker @@
-				if (num == '8' || num == '9')
-					m_reader.ConsumeIf("@@");
-				return DemangleFunction(NoNameType, num >= '7', varList).type;
-			}
+			if (m_reader.ConsumeIf('6'))
+				return DemangleFunction(NoNameType, false, varList).type;
+			if (m_reader.ConsumeIf("8@@"))
+				return DemangleFunction(NoNameType, true, varList).type;
 			throw DemangleException();
 		}
 		else if (m_reader.ConsumeIf("$C"))
@@ -941,16 +937,16 @@ void Demangle::DemangleVariableList(_STD_VECTOR<DemangledTypeNode::Param>& param
 	MSVC_TRACE("{}: '{}'", __FUNCTION__, m_reader.GetRaw());
 	bool _const = false, _volatile = false, isMember = false;
 	uint8_t suffix = 0;
+	const bool templateArgs = !typeBackrefs;
 	for (;;)
 	{
 		bool hasModifiers = false;
-			if (m_reader.PeekOr() == 'Z')
+		if (m_reader.PeekOr() == 'Z')
 		{
-			if (m_reader.PeekMatch("ZZ", 2))
+			if (m_reader.PeekMatch("ZZ", 2) || m_reader.PeekMatch("Z_E", 3))
 			{
 				paramList.push_back({"", DemangledTypeNode::CreateShared(DemangledTypeNode::VarArgsType())});
 				m_reader.Consume();
-				continue;
 			}
 			break;
 		}
@@ -958,27 +954,10 @@ void Demangle::DemangleVariableList(_STD_VECTOR<DemangledTypeNode::Param>& param
 		{
 			break;
 		}
-		else if (m_reader.ConsumeIf("$$$V"))
+		else if (templateArgs && (m_reader.ConsumeIf("$$$V") || m_reader.ConsumeIf("$$V")
+			|| m_reader.ConsumeIf("$$Z") || m_reader.ConsumeIf("$S")))
 		{
-			// $$$V = empty expanded type / template-template pack (post-MSVC2015 mangling).
-			// See clang/lib/AST/MicrosoftMangle.cpp: for MSVC2015-compat this emits $$V,
-			// otherwise $$$V.
-			continue;
-		}
-		else if (m_reader.ConsumeIf("$$V") || m_reader.ConsumeIf("$$Z"))
-		{
-			// $$V = empty expanded type / template-template pack (MSVC2015-compat mangling).
-			// $$Z = separator between two consecutive packs (emitted between non-empty packs,
-			//       not as a lone template argument). LLVM's demangler leniently skips it in
-			//       any position; we follow suit.
-			// NB: $$S is NOT emitted by any known toolchain - only $S (single $) is a real
-			//     token, handled below.
-			continue;
-		}
-		else if (m_reader.ConsumeIf("$S"))
-		{
-			// $S = empty expanded non-type template pack
-			// (e.g. `template<int... Ns>` or `template<auto... Vs>` instantiated with zero args).
+			// Empty packs and pack separators only appear in template argument lists.
 			continue;
 		}
 		else if (m_reader.ConsumeIf('?'))
@@ -993,6 +972,12 @@ void Demangle::DemangleVariableList(_STD_VECTOR<DemangledTypeNode::Param>& param
 		DemangledTypeNode::NodeRef parsedType;
 		DemangledTypeNode type = DemangleVarType(varList, false, true, &parsedType,
 			typeBackrefs ? TypeBackrefMode::RecordTopLevel : TypeBackrefMode::SuppressTopLevel);
+		if (!templateArgs && type.GetClass() == VoidTypeClass)
+		{
+			if (!paramList.empty() || (m_reader.PeekOr() != 'Z' && !m_reader.PeekMatch("_E", 2)))
+				throw DemangleException("Void is only valid as the sole function parameter marker");
+			break;
+		}
 		if (hasModifiers)
 		{
 			type.SetConst(_const);
@@ -1957,7 +1942,7 @@ void Demangle::ConsumeExtendedModifierPrefix()
 }
 
 
-uint8_t Demangle::DemanglePointerSuffix()
+uint8_t Demangle::DemanglePointerSuffix(bool allowFunctionRefQualifier)
 {
 	MSVC_TRACE_SCOPE;
 	MSVC_TRACE("{}: '{}'", __FUNCTION__, m_reader.GetRaw());
@@ -1972,15 +1957,17 @@ uint8_t Demangle::DemanglePointerSuffix()
 			suffix |= (1u << Ptr64Suffix);
 		else if (elm == 'F')
 			suffix |= (1u << UnalignedSuffix);
-		else if (elm == 'G')
-			suffix |= (1u << ReferenceSuffix);
-		else if (elm == 'H')
-			suffix |= (1u << LvalueSuffix);
 		else if (elm == 'I')
 			suffix |= (1u << RestrictSuffix);
 		else
 			break;
 		m_reader.Consume();
+	}
+	if (elm == 'G' || elm == 'H')
+	{
+		if (!allowFunctionRefQualifier)
+			throw DemangleException("Ref-qualifier is only valid on a member function type");
+		suffix |= 1u << (m_reader.Read() == 'G' ? ReferenceSuffix : LvalueSuffix);
 	}
 	return suffix;
 }
@@ -2153,7 +2140,7 @@ Demangle::DemangledFunction Demangle::DemangleFunction(BNNameType classFunctionT
 	if (pointerSuffix)
 	{
 		bool isMember = false;
-		suffix = DemanglePointerSuffix();
+		suffix = DemanglePointerSuffix(true);
 		ConsumeExtendedModifierPrefix();
 		DemangleModifiers(_const, _volatile, isMember);
 	}
@@ -2184,10 +2171,10 @@ Demangle::DemangledFunction Demangle::DemangleFunction(BNNameType classFunctionT
 		MSVC_TRACE("Demangle function return type {}", m_reader.GetRaw());
 		returnType = DemangleVarType(nameBackrefList, true);
 		MSVC_TRACE("Return type: {}", returnType.GetString());
-		// '...' (varargs) is only legal as the trailing parameter marker,
-		// never as a return type. Reject so we don't build a bogus type.
-		if (returnType.GetClass() == VarArgsTypeClass)
-			throw DemangleException("Varargs ('Z') is not a valid function return type");
+		// Returning a pointer or reference to an array or function is valid,
+		// but a function cannot directly return either of those types.
+		if (returnType.GetClass() == ArrayTypeClass || returnType.GetClass() == FunctionTypeClass)
+			throw DemangleException("Invalid function return type");
 		if (hasModifiers)
 		{
 			returnType.SetConst(return_const);
@@ -2201,22 +2188,27 @@ Demangle::DemangledFunction Demangle::DemangleFunction(BNNameType classFunctionT
 	_STD_VECTOR<DemangledTypeNode::Param> params;
 
 	DemangleVariableList(params, nameBackrefList);
-	m_reader.ConsumeIf('Z');
+	const bool isNoexcept = !m_reader.ConsumeIf('Z') && m_reader.ConsumeIf("_E");
 
-	if (!params.empty() && params.back().type && params.back().type->GetClass() == VoidTypeClass)
-		params.pop_back();
-
-	if (!shouldHaveReturnType)
+	// Constructors and destructors have no return value. Clang also uses @
+	// for deduced returns whose type is omitted from the mangling.
+	const bool returnTypeOmitted = !shouldHaveReturnType && classFunctionType != ConstructorNameType;
+	if (returnTypeOmitted)
+		returnType = DemangledTypeNode::NamedType("auto");
+	else if (!shouldHaveReturnType)
 		returnType = DemangledTypeNode::VoidType();
 	_STD_STRING conversionTarget;
 	if (classFunctionType == OperatorReturnTypeNameType)
 		conversionTarget = returnType.GetString(GetRenderingPlatform());
 	DemangledTypeNode newType = DemangledTypeNode::FunctionType(std::move(returnType), nullptr, std::move(params));
+	if (returnTypeOmitted)
+		newType.SetReturnTypeConfidence(BN_MINIMUM_CONFIDENCE);
 	newType.SetConst(_const);
 	newType.SetVolatile(_volatile);
 	newType.SetPointerSuffixBits(suffix);
 	newType.SetNameType(classFunctionType);
 	newType.SetCallingConventionName(cc);
+	newType.SetNoexcept(isNoexcept);
 
 	MSVC_TRACE("Successfully Created Function Type!");
 	return {std::move(newType), std::move(thunkAdjustor), std::move(conversionTarget)};

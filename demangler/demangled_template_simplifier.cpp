@@ -34,10 +34,10 @@ namespace
 	std::string_view TrimSpaces(std::string_view s)
 	{
 		size_t start = 0;
-		while (start < s.size() && s[start] == ' ')
+		while (start < s.size() && isspace(static_cast<unsigned char>(s[start])))
 			start++;
 		size_t end = s.size();
-		while (end > start && s[end - 1] == ' ')
+		while (end > start && isspace(static_cast<unsigned char>(s[end - 1])))
 			end--;
 		return s.substr(start, end - start);
 	}
@@ -124,9 +124,9 @@ namespace
 
 	bool SameType(const DemangledTypeNode& a, const DemangledTypeNode& b)
 	{
-		if (a.IsStructurallyEqual(b))
-			return true;
-		return CanonicalTypeNoSpaces(a) == CanonicalTypeNoSpaces(b);
+		// Itanium long and long long have different integer nodes even when
+		// Binary Ninja displays both as int64_t.
+		return a.IsStructurallyEqual(b);
 	}
 
 	bool SameType(const DemangledTypeNode& a, std::string_view b)
@@ -420,22 +420,9 @@ namespace
 
 	bool IsConstTypeOf(const DemangledTypeNode& type, const DemangledTypeNode& base)
 	{
-		if (type.IsConst() && !type.IsVolatile())
-		{
-			DemangledTypeNode unqualified = type;
-			unqualified.SetConst(false);
-			if (SameType(unqualified, base))
-				return true;
-		}
-
-		const string baseString = base.GetString();
-		string suffixConst = baseString;
-		suffixConst += " const";
-		string prefixConst = "const ";
-		prefixConst += baseString;
-		const string actual = CanonicalTypeNoSpaces(type);
-		return actual == CanonicalTypeNoSpaces(std::string_view(suffixConst.data(), suffixConst.size())) ||
-			actual == CanonicalTypeNoSpaces(std::string_view(prefixConst.data(), prefixConst.size()));
+		DemangledTypeNode constBase = base;
+		constBase.SetConst(true);
+		return SameType(type, constBase);
 	}
 
 	bool IsStdPairOfConstKeyValue(const DemangledTypeNode& type, const DemangledTypeNode& key,
@@ -519,10 +506,14 @@ namespace
 		return SameType(*(*args)[0].type, arg);
 	}
 
+	bool IsAbslGenericHash(const DemangledTypeNode& type, const DemangledTypeNode& key)
+	{
+		return IsAbslNestedOneArgTemplate(type, "hash_internal", "Hash", key) || IsAbslOneArgTemplate(type, "Hash", key);
+	}
+
 	bool IsAbslHashDefault(const DemangledTypeNode& type, const DemangledTypeNode& key)
 	{
-		if (IsAbslNestedOneArgTemplate(type, "container_internal", "hash_default_hash", key) ||
-			IsAbslNestedOneArgTemplate(type, "hash_internal", "Hash", key) || IsAbslOneArgTemplate(type, "Hash", key))
+		if (IsAbslNestedOneArgTemplate(type, "container_internal", "hash_default_hash", key) || IsAbslGenericHash(type, key))
 			return true;
 
 		if (IsAbslNestedName(type, "container_internal", "StringHash"))
@@ -559,6 +550,47 @@ namespace
 			return CharFamilyAliasName(charType, "", "", nullptr, "", "") || IsAbslDefaultStringLikeKey(key);
 		}
 		return false;
+	}
+
+	bool UsesAbslGenericPoliciesForQualifiedKey(const DemangledTypeNode& key)
+	{
+		if (key.GetClass() != NamedTypeReferenceClass || key.GetNTRClass() == EnumNamedTypeClass)
+			return true;
+
+		const DemangledQualifiedName& name = key.GetName();
+		if (name.empty() || name.back().HasTemplateArguments())
+			return false;
+		if (IsStdStringLike(key) || IsAbslStringViewLike(key))
+			return true;
+		if (name.size() != 1)
+			return false;
+
+		// The text API represents fundamental types as names. An opaque class
+		// can provide its own absl_container_hash or absl_container_eq.
+		const std::string_view spelling = name[0].GetBase();
+		const auto firstWord = spelling.substr(0, spelling.find(' '));
+		static constexpr std::string_view fundamental[] = {
+			"bool", "char", "char8_t", "char16_t", "char32_t", "wchar_t", "short", "int", "long",
+			"signed", "unsigned", "float", "double", "__int8", "__int16", "__int32", "__int64", "__int128"
+		};
+		return std::ranges::find(fundamental, firstWord) != std::end(fundamental);
+	}
+
+	std::pair<bool, bool> AbslMapPolicyDefaults(const DemangledTypeNode& key, const DemangledTypeNode& hash,
+		const DemangledTypeNode& eq)
+	{
+		if (!key.IsConst() && !key.IsVolatile())
+			return {IsAbslHashDefault(hash, key), IsAbslEqDefault(eq, key)};
+
+		// String policies specialize HashEq for exact, unqualified types. For a
+		// cv-qualified key, omit concrete policies only if its defaults are known.
+		const bool generic = UsesAbslGenericPoliciesForQualifiedKey(key);
+		return {
+			IsAbslNestedOneArgTemplate(hash, "container_internal", "hash_default_hash", key) ||
+				(generic && IsAbslGenericHash(hash, key)),
+			IsAbslNestedOneArgTemplate(eq, "container_internal", "hash_default_eq", key) ||
+				(generic && IsStdOneArgTemplate(eq, "equal_to", key))
+		};
 	}
 
 	bool IsBoostScope(const DemangledQualifiedName& name, size_t* templateIndex)
@@ -1481,8 +1513,7 @@ namespace
 			args[1].type && args[2].type && args[3].type && args[4].type &&
 			IsDefaultPairAllocator(*args[4].type, *args[0].type, *args[1].type))
 		{
-			const bool defaultHash = IsAbslHashDefault(*args[2].type, *args[0].type);
-			const bool defaultEq = IsAbslEqDefault(*args[3].type, *args[0].type);
+			const auto [defaultHash, defaultEq] = AbslMapPolicyDefaults(*args[0].type, *args[2].type, *args[3].type);
 			if (defaultHash && defaultEq)
 				ResizeTemplateArgs(c, 2);
 			else if (defaultEq)
@@ -2278,6 +2309,7 @@ namespace
 	}
 
 	DemangledTypeNode ParseCompatibilityType(std::string_view s, size_t depth);
+	string CompatibilityTypeSpelling(std::string_view s);
 
 	ParamList ParseCompatibilityArgs(std::string_view s, size_t depth)
 	{
@@ -2286,7 +2318,9 @@ namespace
 		ParamList args;
 		for (std::string_view arg: SplitTopLevel(s, ','))
 		{
-			DemangledTypeNode node = ParseCompatibilityType(arg, depth);
+			// Only strip a tag keyword at the start of the original argument.
+			// In "const struct stat", the tag can disambiguate the name from a function.
+			DemangledTypeNode node = ParseCompatibilityType(StripLeadingTypeKeyword(arg), depth);
 			args.push_back({"", DemangledTypeNode::CreateShared(std::move(node))});
 		}
 		return args;
@@ -2305,9 +2339,10 @@ namespace
 				continue;
 			}
 			size_t close = part.rfind('>');
-			if (close == std::string_view::npos || close < open)
+			if (close == std::string_view::npos || close < open || close + 1 != part.size())
 			{
-				out.emplace_back(part);
+				// Retain the complete declarator when a template-id is only its return type.
+				out.emplace_back(CompatibilityTypeSpelling(part));
 				continue;
 			}
 
@@ -2320,13 +2355,118 @@ namespace
 		return out;
 	}
 
+	// These opaque names can contain function or array declarators. Normalize
+	// whitespace at token boundaries without joining identifiers or operators.
+	string CompatibilityTypeSpelling(std::string_view s)
+	{
+		if (s.find_first_of("'\"") != std::string_view::npos)
+			return string(s);  // Preserve whitespace in literals.
+
+		string result;
+		size_t previousEnd = 0;
+		for (size_t i = 0; i < s.size(); ++i)
+		{
+			const char c = s[i];
+			if (isspace(static_cast<unsigned char>(c)))
+				continue;
+			if (previousEnd != 0 && previousEnd < i)
+			{
+				const char prev = s[previousEnd - 1];
+				constexpr std::string_view delimiters = "()[],";
+				auto pointer = [](char ch) { return ch == '*' || ch == '&'; };
+				auto word = [](char ch) { return isalnum(static_cast<unsigned char>(ch)) || ch == '_'; };
+				// Keep adjacent colons separate and avoid forming the <: and %: digraphs.
+				const bool beforeScope = s.substr(i).starts_with("::") && prev != ':' && prev != '<' && prev != '%';
+				const bool afterScope = s.substr(0, previousEnd).ends_with("::") && c != ':' && c != '>';
+				if (!beforeScope && !afterScope &&
+					delimiters.find(prev) == std::string_view::npos && delimiters.find(c) == std::string_view::npos &&
+					!(word(prev) && pointer(c)) && !(pointer(prev) && word(c)) && !(prev == '*' && c == '*'))
+					result += ' ';
+			}
+			result += c;
+			previousEnd = i + 1;
+		}
+		return result;
+	}
+
+	bool HasOuterCompatibilityDeclarator(std::string_view s)
+	{
+		size_t angleDepth = 0;
+		for (char c : s)
+		{
+			if (c == '<')
+				++angleDepth;
+			else if (c == '>' && angleDepth)
+				--angleDepth;
+			else if (!angleDepth && (c == '*' || c == '&' || c == '(' || c == '['))
+				return true;
+		}
+		return angleDepth != 0;
+	}
+
 	DemangledTypeNode ParseCompatibilityType(std::string_view s, size_t depth)
 	{
-		s = StripLeadingTypeKeyword(s);
+		if (depth > MaxCompatibilityTemplateDepth)
+			throw CompatibilityTemplateDepthExceeded{};
+		s = TrimSpaces(s);
 		if (s.empty())
 			return DemangledTypeNode::NamedType(UnknownNamedTypeClass, StringList{""});
+		if (s.front() != '&' && (s.back() == '*' || s.back() == '&'))
+		{
+			const bool rvalueRef = s.ends_with("&&");
+			auto child = TrimSpaces(s.substr(0, s.size() - (rvalueRef ? 2 : 1)));
+			if (child.ends_with("::"))  // A pointer to member has its own declarator.
+				return DemangledTypeNode::NamedType(UnknownNamedTypeClass, StringList{CompatibilityTypeSpelling(s)});
+			if (!child.empty() && child != "operator" && !child.ends_with("::operator"))
+			{
+				const BNReferenceType ref = rvalueRef ? RValueReferenceType :
+					(s.back() == '*' ? PointerReferenceType : ReferenceReferenceType);
+				return DemangledTypeNode::PointerType(ParseCompatibilityType(child, depth + 1), false, false, ref);
+			}
+		}
+		// A leading cv qualifier on a function declarator belongs to its return type.
+		const size_t separator = s.find_last_of(")& \t\r\n\f\v");
+		const bool endsInNoexcept = separator != std::string_view::npos && s.substr(separator + 1) == "noexcept";
+		if (s.back() == ')' || s.back() == ']' || endsInNoexcept)
+			return DemangledTypeNode::NamedType(UnknownNamedTypeClass, StringList{CompatibilityTypeSpelling(s)});
+
+		std::string_view qualifier;
+		std::string_view child;
+		for (std::string_view suffix : {"const", "volatile"})
+		{
+			if (s.size() <= suffix.size() || !s.ends_with(suffix))
+				continue;
+			const size_t end = s.size() - suffix.size();
+			if (isspace(static_cast<unsigned char>(s[end - 1])) || s[end - 1] == '*' || s[end - 1] == '>')
+			{
+				qualifier = suffix;
+				child = s.substr(0, end);
+			}
+		}
+		if (qualifier.empty())
+		{
+			const size_t space = s.find_first_of(" \t\r\n\f\v");
+			if (space != std::string_view::npos)
+			{
+				qualifier = s.substr(0, space);
+				child = s.substr(space + 1);
+				// A leading qualifier can move after a type name. Keep it in place
+				// when part of the declarator has not been parsed.
+				if ((qualifier == "const" || qualifier == "volatile") && HasOuterCompatibilityDeclarator(child))
+					return DemangledTypeNode::NamedType(UnknownNamedTypeClass, StringList{CompatibilityTypeSpelling(s)});
+			}
+		}
+		if (qualifier == "const" || qualifier == "volatile")
+		{
+			auto type = ParseCompatibilityType(child, depth + 1);
+			if (qualifier == "const")
+				type.SetConst(true);
+			else
+				type.SetVolatile(true);
+			return type;
+		}
 		if (s.find("::") == std::string_view::npos && FindTemplateOpen(s) == std::string_view::npos)
-			return DemangledTypeNode::NamedType(UnknownNamedTypeClass, StringList{string(s)});
+			return DemangledTypeNode::NamedType(UnknownNamedTypeClass, StringList{CompatibilityTypeSpelling(s)});
 		return DemangledTypeNode::NamedType(UnknownNamedTypeClass, ParseCompatibilityName(s, depth));
 	}
 

@@ -18,13 +18,12 @@
 #include "demangle_msvc.h"
 #include "demangler/demangled_log.h"
 #include "demangler/demangled_template_simplifier.h"
-#include "base/unicode.h"
-#ifdef BINARYNINJACORE_LIBRARY
-#include "unicode.h"
-#endif
+#include <algorithm>
+#include <cctype>
 #include <limits>
 #include <memory>
 #include <ranges>
+#include <span>
 #include <utility>
 
 
@@ -1392,6 +1391,48 @@ DemangledNamePart Demangle::DemangleUnqualifiedSymbolName(BackrefList& nameBackr
 }
 
 
+static _STD_STRING EscapeStringLiteral(std::span<const uint8_t> chars, size_t unitSize, const char* prefix)
+{
+	_STD_STRING name;
+	bool afterHexEscape = false;
+	for (size_t offset = 0; offset < chars.size(); offset += unitSize)
+	{
+		uint32_t value = 0;
+		for (size_t i = 0; i < unitSize; ++i)
+			value |= static_cast<uint32_t>(chars[offset + i]) << (8 * i);
+
+		// A hexadecimal escape consumes every following hex digit. Start an
+		// adjacent literal before a digit that belongs to the original text.
+		if (afterHexEscape && value < 0x80 && std::isxdigit(static_cast<unsigned char>(value)))
+		{
+			name += "\" ";
+			name += prefix;
+			name += '"';
+		}
+		afterHexEscape = false;
+		switch (value)
+		{
+		case '\r': name += "\\r"; break;
+		case '\n': name += "\\n"; break;
+		case '\t': name += "\\t"; break;
+		case '\'': case '"': case '\\':
+			name += '\\';
+			name += static_cast<char>(value);
+			break;
+		default:
+			if (value >= 0x20 && value <= 0x7e)
+				name += static_cast<char>(value);
+			else
+			{
+				name += fmt::format("\\x{:02x}", value);
+				afterHexEscape = true;
+			}
+		}
+	}
+	return name;
+}
+
+
 DemangledTypeNode Demangle::DemangleString(NameList& symbolName)
 {
 	MSVC_TRACE_SCOPE;
@@ -1402,140 +1443,70 @@ DemangledTypeNode Demangle::DemangleString(NameList& symbolName)
 		throw DemangleException("Invalid mangled string name");
 	}
 
-	// Wide char flag (1 yes / 0 no)
-	bool isWideChar = false;
-	switch (m_reader.Read())
-	{
-	case '1':
-	case '2': // UTF-16/UTF-32 encoding variants
-	case '3':
-		isWideChar = true;
-		break;
-	case '0':
-		break;
-	default:
+	const char charType = m_reader.Read();
+	if (charType != '0' && charType != '1')
 		throw DemangleException("Invalid mangled string name");
-	}
+	const bool wide = charType == '1';
 
-	// Length is just a number
+	const uint64_t length = DecodeEncodedUnsignedNumber();
+	if ((wide && length % 2 != 0) || length > static_cast<uint64_t>(std::numeric_limits<int64_t>::max()))
+		throw DemangleException("Invalid string literal array length");
 
-	uint64_t length = DecodeEncodedUnsignedNumber();
-	if (length > static_cast<uint64_t>(std::numeric_limits<int64_t>::max()))
-		throw DemangleException("String literal array length exceeds supported range");
-
-	MSVC_TRACE("{}: Before CRC32 '{}'", __FUNCTION__, m_reader.GetRaw());
-
-	// CRC32 (ignored)
-	while (m_reader.Peek() != '@')
-	{
-		// Usually 8 bytes but I've seen it be 7 for some ungodly reason
-		m_reader.Consume();
-	}
-
-	m_reader.Consume();
-
-	bool truncated = false;
-	_STD_STRING name;
-	_STD_STRING literalPrefix;
-	DemangledTypeNode type;
-
-	// String bytes
-	if (isWideChar)
-	{
-		MSVC_TRACE("{}: Wide string '{}'", __FUNCTION__, m_reader.GetRaw());
-		_STD_VECTOR<uint8_t> chars;
-		literalPrefix = "L";
-		// Track the last wide char so we can detect missing null terminator.
-		bool lastWideCharWasNull = false;
-		size_t wcharCount = 0;
-		while (m_reader.Peek() != '@')
-		{
-			char highByte = DemangleChar();
-			char lowByte = DemangleChar();
-			uint8_t chs[2] = {static_cast<uint8_t>(lowByte), static_cast<uint8_t>(highByte)};
-			lastWideCharWasNull = (chs[0] == 0) && (chs[1] == 0);
-			wcharCount++;
-
-			chars.push_back(chs[0]);
-			chars.push_back(chs[1]);
-		}
+	// Skip the checksum. Some compilers emit fewer than eight digits.
+	while (!m_reader.ConsumeIf('@'))
 		m_reader.Consume();
 
-		// MSVC string literals always mangle their trailing null. A payload
-		// that doesn't end in a wide null means the original was too long to
-		// fit in the mangling and was truncated. Matches LLVM's demangler.
-		if (wcharCount == 0 || !lastWideCharWasNull)
-			truncated = true;
-
-		size_t payloadBytes = chars.size();
-		if (lastWideCharWasNull)
-			payloadBytes -= 2;
-		auto utf8name = bn::base::UTF16ToUTF8<_STD_STRING>({chars.data(), payloadBytes});
-
-		name = Unicode::ToEscapedString(Unicode::GetBlocksForNames({}), false, utf8name.data(), utf8name.size());
-		type = DemangledTypeNode::ArrayType(DemangledTypeNode::WideCharType(2), length / 2);
-	}
-	else
+	_STD_VECTOR<uint8_t> chars;
+	while (!m_reader.ConsumeIf('@'))
 	{
-		MSVC_TRACE("{}: Non-wide string '{}'", __FUNCTION__, m_reader.GetRaw());
-		uint64_t numNulls = 0;
-		size_t endNulls = 0;
-		_STD_VECTOR<uint8_t> chars;
-		while (m_reader.Peek() != '@')
+		if (chars.size() >= length)
+			throw DemangleException("String literal payload exceeds declared length");
+		const auto byte = static_cast<uint8_t>(DemangleChar());
+		if (wide)
 		{
-			char ch = DemangleChar();
-			if (ch == 0)
-			{
-				numNulls++;
-				endNulls++;
-			}
-			else
-			{
-				endNulls = 0;
-			}
-			chars.push_back(ch);
+			// wchar_t payloads store the high byte first. Normalize to LE.
+			chars.push_back(static_cast<uint8_t>(DemangleChar()));
 		}
-		m_reader.Consume();
-
-		if (length > static_cast<uint64_t>(chars.size()) + 1)
-		{
-			truncated = true;
-		}
-		// MSVC includes the trailing '\0' in the mangled payload. If the last
-		// byte isn't a null, the original string was truncated to fit the
-		// encoding's size limit — LLVM signals this with a `...` suffix.
-		if (!chars.empty() && chars.back() != 0)
-			truncated = true;
-
-		// Now time to guess encoding. Only take a wide-character guess if both
-		// the decoded byte payload and declared array length are aligned for it.
-		const size_t payloadBytes = chars.size() - endNulls;
-		if ((payloadBytes % 4 == 0) && (length % 4 == 0) && numNulls > length * 2 / 3)
-		{
-			MSVC_TRACE("{}: Looks like UTF32 '{}'", __FUNCTION__, m_reader.GetRaw());
-			auto utf8name = bn::base::UTF32ToUTF8<_STD_STRING>({chars.data(), payloadBytes});
-			name = Unicode::ToEscapedString(Unicode::GetBlocksForNames({}), false, utf8name.data(), utf8name.size());
-			literalPrefix = "U";
-			type = DemangledTypeNode::ArrayType(DemangledTypeNode::WideCharType(4), length / 4);
-		}
-		else if ((payloadBytes % 2 == 0) && (length % 2 == 0) && numNulls > length / 3)
-		{
-			MSVC_TRACE("{}: Looks like UTF16 '{}'", __FUNCTION__, m_reader.GetRaw());
-			auto utf8name = bn::base::UTF16ToUTF8<_STD_STRING>({chars.data(), payloadBytes});
-			name = Unicode::ToEscapedString(Unicode::GetBlocksForNames({}), false, utf8name.data(), utf8name.size());
-			literalPrefix = "L";
-			type = DemangledTypeNode::ArrayType(DemangledTypeNode::WideCharType(2), length / 2);
-		}
-		else
-		{
-			MSVC_TRACE("{}: Looks like UTF8 '{}'", __FUNCTION__, m_reader.GetRaw());
-
-			name = Unicode::ToEscapedString(Unicode::GetBlocksForNames({}), false, chars.data(), chars.size() - endNulls);
-			type = DemangledTypeNode::ArrayType(DemangledTypeNode::IntegerType(1, true), length);
-		}
+		chars.push_back(byte);
 	}
+
+	const bool truncated = chars.size() < length;
+	size_t unitSize = wide ? 2 : 1;
+	// The non-wchar_t encoding does not distinguish char, char16_t, and
+	// char32_t. As LLVM does, infer character width from the terminator
+	// in short strings and the density of zero bytes in longer strings.
+	if (!wide && length % 2 == 0 && chars.size() % 2 == 0 && !chars.empty())
+	{
+		size_t trailingZeros = 0;
+		for (auto it = chars.rbegin(); it != chars.rend() && *it == 0; ++it)
+			++trailingZeros;
+		const size_t zeros = length < 32 ? trailingZeros :
+			static_cast<size_t>(std::count(chars.begin(), chars.end(), uint8_t{0}));
+
+		const size_t minForUtf32 = length < 32 ? 4 : 2 * chars.size() / 3;
+		const size_t minForUtf16 = length < 32 ? 2 : chars.size() / 3;
+		// A complete payload must contain a terminator of the inferred width.
+		// A narrow literal with embedded zeros can pass the density test alone.
+		if (length % 4 == 0 && chars.size() % 4 == 0 && zeros >= minForUtf32 &&
+			(truncated || trailingZeros >= 4))
+			unitSize = 4;
+		else if (zeros >= minForUtf16 && (truncated || trailingZeros >= 2))
+			unitSize = 2;
+	}
+
+	// A fixed-size C array can use every element for data. Remove a trailing
+	// zero only from a complete payload that actually contains one.
+	if (!truncated && !chars.empty()
+		&& std::all_of(chars.end() - unitSize, chars.end(), [](uint8_t ch) { return ch == 0; }))
+		chars.resize(chars.size() - unitSize);
+
+	const char* literalPrefix = unitSize == 4 ? "U" : unitSize == 2 ? (wide ? "L" : "u") : "";
+	_STD_STRING name = EscapeStringLiteral(chars, unitSize, literalPrefix);
+	auto element = unitSize == 1 ? DemangledTypeNode::IntegerType(1, true)
+		: DemangledTypeNode::WideCharType(unitSize);
+	auto type = DemangledTypeNode::ArrayType(std::move(element), length / unitSize);
 	symbolName.clear();
-	_STD_STRING literalName = literalPrefix + "\"" + name + "\"";
+	_STD_STRING literalName = _STD_STRING(literalPrefix) + "\"" + name + "\"";
 	if (truncated)
 		literalName += "...";
 	symbolName.push_back(MakeNameSegment(literalName));

@@ -18,7 +18,9 @@
 #include "demangle_gnu3.h"
 #include "demangler/demangled_log.h"
 #include "demangler/demangled_template_simplifier.h"
+#include <bit>
 #include <cstdarg>
+#include <fmt/format.h>
 #include <algorithm>
 #include <limits>
 #include <memory>
@@ -329,52 +331,45 @@ namespace
 	}
 
 
-	// Decode a big-endian hex string into a float or double.
-	// Returns the decimal string representation, or the raw hex with a type
-	// prefix if decoding fails or the result is NaN/Inf.
+	string FormatFloatBits(std::string_view type, std::string_view hex)
+	{
+		string out = "(";
+		out.append(type);
+		out += ")[";
+		out.append(hex);
+		out += ']';
+		return out;
+	}
+
+
+	// Print finite values exactly and preserve the type of float literals.
+	// Keep the raw bits when there is no portable C++ literal for the value.
 	string DecodeHexFloat(std::string_view hex, size_t byteCount)
 	{
-		if (hex.size() != byteCount * 2)
-			return string(hex);
-
-		// Parse big-endian hex into an integer, then reinterpret as float/double
 		uint64_t bits = 0;
-		for (size_t i = 0; i < hex.size(); i++)
+		for (char c : hex)
 		{
-			char c = hex[i];
 			uint64_t nibble;
 			if (c >= '0' && c <= '9')      nibble = c - '0';
 			else if (c >= 'a' && c <= 'f') nibble = c - 'a' + 10;
 			else if (c >= 'A' && c <= 'F') nibble = c - 'A' + 10;
-			else return string(hex);
+			else throw DemangleException();
 			bits = (bits << 4) | nibble;
 		}
-
 		if (byteCount == 4)
 		{
-			union { uint32_t i; float f; } u;
-			u.i = static_cast<uint32_t>(bits);
-			if (std::isnan(u.f) || std::isinf(u.f))
-			{
-				string out = "(float)";
-				out.append(hex);
-				return out;
-			}
-			return to_string(u.f);
+			const float value = std::bit_cast<float>(static_cast<uint32_t>(bits));
+			if (!std::isfinite(value))
+				return FormatFloatBits("float", hex);
+			const std::string out = fmt::format("{:a}f", value);
+			return string(out.data(), out.size());
 		}
-		else if (byteCount == 8)
-		{
-			union { uint64_t i; double d; } u;
-			u.i = bits;
-			if (std::isnan(u.d) || std::isinf(u.d))
-			{
-				string out = "(double)";
-				out.append(hex);
-				return out;
-			}
-			return to_string(u.d);
-		}
-		return string(hex);
+
+		const double value = std::bit_cast<double>(bits);
+		if (!std::isfinite(value))
+			return FormatFloatBits("double", hex);
+		const std::string out = fmt::format("{:a}", value);
+		return string(out.data(), out.size());
 	}
 
 
@@ -1346,35 +1341,31 @@ string DemangleGNU3::DemanglePrimaryExpression()
 	string out;
 	StringList tmpList;
 	bool oldTopLevel;
-	//expr-primary
-	if (m_reader.ConsumeIf("_Z"))
+	// The expression references an encoding, which has its own template scope.
+	// GCC and Clang also accept the LZ spelling without an underscore.
+	if (m_reader.ConsumeIf("_Z") || m_reader.ConsumeIf('Z'))
 	{
-		// The embedded _Z... is an independent mangled name with its own
-		// template scope.  Save and clear the template substitution table
-		// so inner T_ / T0_ etc. resolve within this symbol, not the outer
-		// one.  Set m_topLevel = true so template args get pushed properly.
-		auto savedTemplateSubstitute = m_templateSubstitute;
+		auto savedTemplateSubstitute = std::move(m_templateSubstitute);
 		m_templateSubstitute.clear();
 		oldTopLevel = m_topLevel;
 		m_topLevel = true;
+		const bool oldIsParameter = m_isParameter;
+		m_isParameter = false;
 		DemangledTypeNode t = DemangleSymbol(tmpList);
+		m_isParameter = oldIsParameter;
 		m_topLevel = oldTopLevel;
 		m_templateSubstitute = std::move(savedTemplateSubstitute);
-		out += t.GetTypeAndName(tmpList, m_platform);
-		return out;
+		if (t.GetClass() == FunctionTypeClass && t.GetReturnTypeConfidence() == BN_MINIMUM_CONFIDENCE)
+			return JoinNameSegments(tmpList) + t.GetStringAfterName(m_platform);
+		return t.GetTypeAndName(tmpList, m_platform);
 	}
-	// LZ<encoding>E: function address template arg (GCC/Clang, without leading underscore)
-	if (m_reader.ConsumeIf('Z'))
+	if (m_reader.ConsumeIf("Dn"))
 	{
-		auto savedTemplateSubstitute2 = m_templateSubstitute;
-		m_templateSubstitute.clear();
-		oldTopLevel = m_topLevel;
-		m_topLevel = true;
-		DemangledTypeNode t2 = DemangleSymbol(tmpList);
-		m_topLevel = oldTopLevel;
-		m_templateSubstitute = std::move(savedTemplateSubstitute2);
-		out += t2.GetTypeAndName(tmpList, m_platform);
-		return out;
+		// Clang uses LDn0E and GCC uses LDnE for nullptr.
+		m_reader.ConsumeIf('0');
+		if (!m_reader.ConsumeIf('E'))
+			throw DemangleException();
+		return "nullptr";
 	}
 	switch (m_reader.Read())
 	{
@@ -1390,16 +1381,20 @@ string DemangleGNU3::DemanglePrimaryExpression()
 	case 'd': //double (16 hex chars = 8 bytes)
 		out += DecodeHexFloat(m_reader.ReadHexString(16), 8);
 		break;
-	case 'e': //long double (20 hex chars = 10 bytes, platform-dependent layout)
-		out = "(long double)";
-		out.append(m_reader.ReadHexString(20));
+	case 'e': // long double: binary64, x87 extended, or a 128-bit format
+	{
+		const auto input = std::string_view(m_reader.GetRaw(), m_reader.Length());
+		const size_t length = input.substr(0, 33).find('E');
+		if (length != 16 && length != 20 && length != 32)
+			throw DemangleException();
+		out = FormatFloatBits("long double", m_reader.ReadHexString(length));
 		break;
+	}
 	case 'f': //float (8 hex chars = 4 bytes)
 		out += DecodeHexFloat(m_reader.ReadHexString(8), 4);
 		break;
 	case 'g': //float_128 (32 hex chars = 16 bytes)
-		out = "(__float128)";
-		out.append(m_reader.ReadHexString(32));
+		out = FormatFloatBits("__float128", m_reader.ReadHexString(32));
 		break;
 	case 'l': out = DemangleNumberAsString() + "l"; break;  //long
 	case 'x': out = DemangleNumberAsString() + "ll"; break;  //long long
@@ -1478,16 +1473,6 @@ string DemangleGNU3::DemangleBinaryExpression(std::string_view op, DemangledType
 	out += op;
 	out += " ";
 	out += rhs;
-	return out;
-}
-
-
-string DemangleGNU3::DemangleUnaryPrefixType(std::string_view op)
-{
-	string out(op);
-	out += "(";
-	out += DemangleTypeString();
-	out += ")";
 	return out;
 }
 
@@ -1997,7 +1982,7 @@ string DemangleGNU3::DemangleExpression(DemangledTypeNode* outNode)
 	case hash('s','p'):
 		return "(" + DemangleExpression() + ")...";
 	case hash('t','w'):
-		return string(GetOperator(elm1, elm2)) + DemangleExpression();
+		return "throw " + DemangleExpression();
 	case hash('t','r'):
 		return string(GetOperator(elm1, elm2)); //rethrow
 	case hash('n','t'): // !
@@ -2006,9 +1991,16 @@ string DemangleGNU3::DemangleExpression(DemangledTypeNode* outNode)
 	case hash('a','d'): // & (unary)
 	case hash('d','e'): // * (unary)
 		return DemangleUnaryPrefixExpression(GetOperator(elm1, elm2), outNode);
-	case hash('i','x'): // []
+	case hash('i','x'): // subscripting
+	{
+		const string base = DemangleExpression();
+		const string index = DemangleExpression();
+		return "(" + base + ")[" + index + "]";
+	}
 	case hash('p','p'): // ++ (postfix in <expression> context)
 	case hash('m','m'): // -- (postfix in <expression> context)
+		if (m_reader.ConsumeIf('_'))
+			return DemangleUnaryPrefixExpression(GetOperator(elm1, elm2), outNode);
 		return DemangleUnarySuffixExpression(GetOperator(elm1, elm2));
 	case hash('d','t'): // .
 	{
@@ -2057,9 +2049,27 @@ string DemangleGNU3::DemangleExpression(DemangledTypeNode* outNode)
 		return DemangleBinaryExpression(GetOperator(elm1, elm2), outNode);
 	case hash('d','l'): // delete
 	case hash('d','a'): // delete[]
+		return gs + string(GetOperator(elm1, elm2)) + "(" + DemangleExpression() + ")";
 	case hash('n','w'): // new
 	case hash('n','a'): // new []
-		return gs + DemangleUnaryPrefixType(GetOperator(elm1, elm2));
+	{
+		out = gs + string(GetOperator(elm1, elm2));
+		if (!m_reader.ConsumeIf('_'))
+		{
+			out += " (" + DemangleExpression();
+			while (!m_reader.ConsumeIf('_'))
+				out += ", " + DemangleExpression();
+			out += ")";
+		}
+		out += " " + DemangleTypeString();
+		if (m_reader.ConsumeIf("pi"))
+			out += "(" + DemangleExpressionList() + ")";
+		else if (m_reader.ConsumeIf("il"))
+			out += "{" + DemangleExpressionList() + "}";
+		else if (!m_reader.ConsumeIf('E'))
+			throw DemangleException();
+		return out;
+	}
 	case hash('q','u'): // ternary
 	{
 		const string cond = DemangleExpression();
@@ -2104,10 +2114,7 @@ string DemangleGNU3::DemangleExpression(DemangledTypeNode* outNode)
 		return tlType + " {" + tlExprs + "}";
 	}
 	case hash('i', 'l'): //{expr-list}, braced-init-list in any other context
-		out = DemangleExpression();
-		if (!m_reader.ConsumeIf('E'))
-			throw DemangleException();
-		return out;
+		return "{" + DemangleExpressionList() + "}";
 	case hash('f','p'):
 	case hash('f','L'):
 	{

@@ -196,6 +196,7 @@ public:
 	void AddPointerSuffix(BNPointerSuffix ps) { m_pointerSuffixBits |= PointerSuffixBit(ps); }
 	bool AddQualifiersToPointerChild(bool cnst, bool vltl);
 	void SetReturnTypeConfidence(uint8_t c) { m_returnTypeConfidence = c; }
+	[[nodiscard]] uint8_t GetReturnTypeConfidence() const { return m_returnTypeConfidence; }
 	void SetCallingConventionName(BNCallingConventionName cc);
 	void SetNTRType(BNNamedTypeReferenceClass cls);
 	void SetImplicitThisParameter(DemangledTypeNode type);

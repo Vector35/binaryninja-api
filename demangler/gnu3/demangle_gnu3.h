@@ -148,7 +148,6 @@ private:
 	_STD_STRING DemangleUnarySuffixExpression(std::string_view op);
 	_STD_STRING DemangleUnaryPrefixExpression(std::string_view op, DemangledTypeNode* outNode = nullptr);
 	_STD_STRING DemangleBinaryExpression(std::string_view op, DemangledTypeNode* outNode = nullptr);
-	_STD_STRING DemangleUnaryPrefixType(std::string_view op);
 	_STD_STRING DemangleTypeString();
 	_STD_STRING DemangleExpressionList();
 	DemangledTypeNode DemangleUnqualifiedName();

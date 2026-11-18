@@ -63,7 +63,9 @@ __all__ = [
 	"Tool",
 	"ToolCall",
 	"ToolError",
+	"ToolGroup",
 	"ToolResult",
+	"register_group",
 	"register_tool",
 	"tool",
 ]
@@ -276,6 +278,73 @@ class ToolCall:
 		return result.value
 
 
+class _ToolGroupMetaclass(type):
+	def __iter__(cls):
+		binaryninja._init_plugins()
+		count = ctypes.c_ulonglong()
+		groups = core.BNGetMcpToolGroupList(count)
+		try:
+			for i in range(count.value):
+				yield ToolGroup(core.BNNewMcpToolGroupReference(groups[i]))
+		finally:
+			core.BNFreeMcpToolGroupList(groups, count.value)
+
+
+class ToolGroup(metaclass=_ToolGroupMetaclass):
+	"""
+	A group of tools that the user can enable or disable together with the ``mcp.groups.<name>`` setting.
+	Iterating over ``ToolGroup`` lists every registered group. Create one with :py:func:`register_group`.
+	"""
+
+	def __init__(self, handle):
+		self.handle = handle
+
+	def __del__(self):
+		if core is not None:
+			core.BNFreeMcpToolGroup(self.handle)
+
+	def __eq__(self, other):
+		if not isinstance(other, ToolGroup):
+			return NotImplemented
+		return ctypes.addressof(self.handle.contents) == ctypes.addressof(other.handle.contents)
+
+	def __hash__(self):
+		return hash(ctypes.addressof(self.handle.contents))
+
+	@staticmethod
+	def list() -> List["ToolGroup"]:
+		return list(ToolGroup)
+
+	@staticmethod
+	def by_name(name: str) -> Optional["ToolGroup"]:
+		binaryninja._init_plugins()
+		handle = core.BNGetMcpToolGroupByName(name)
+		return ToolGroup(handle) if handle else None
+
+	@property
+	def name(self) -> str:
+		return core.BNGetMcpToolGroupName(self.handle)
+
+	@property
+	def title(self) -> str:
+		return core.BNGetMcpToolGroupTitle(self.handle)
+
+	@property
+	def description(self) -> str:
+		return core.BNGetMcpToolGroupDescription(self.handle)
+
+	@property
+	def enabled_by_default(self) -> bool:
+		return core.BNIsMcpToolGroupEnabledByDefault(self.handle)
+
+	@property
+	def enabled(self) -> bool:
+		return core.BNIsMcpToolGroupEnabled(self.handle)
+
+	def __repr__(self):
+		return f"<ToolGroup: {self.name}>"
+
+
 class _ToolMetaclass(type):
 	def __iter__(cls):
 		binaryninja._init_plugins()
@@ -313,6 +382,14 @@ class Tool(metaclass=_ToolMetaclass):
 	@property
 	def name(self) -> str:
 		return core.BNGetMcpToolName(self.handle)
+
+	@property
+	def enabled(self) -> bool:
+		return core.BNIsMcpToolEnabled(self.handle)
+
+	@property
+	def group(self) -> ToolGroup:
+		return ToolGroup(core.BNGetMcpToolGroup(self.handle))
 
 	@property
 	def title(self) -> str:
@@ -409,6 +486,26 @@ class _RegisteredTool:
 				log_error_for_exception("Unhandled Python exception applying an MCP tool result")
 
 
+def register_group(name: str, title: str, description: str, *, enabled_by_default: bool = True) -> ToolGroup:
+	"""
+	Registers an MCP tool group for the life of the process, and the boolean ``mcp.groups.<name>`` setting
+	that lets the user enable or disable it. Disabling a group hides its tools from MCP clients and rejects
+	calls to them. Pass the result as the ``group`` of the tools that belong to it.
+
+	:param enabled_by_default: Whether the group is enabled until the user changes the setting.
+	:raises ValueError: The definition is invalid or conflicts with a group of the same name.
+	"""
+	definition = core.BNMcpToolGroupDefinition()
+	definition.name = name
+	definition.title = title
+	definition.description = description
+	definition.enabledByDefault = enabled_by_default
+	handle = core.BNRegisterMcpToolGroup(definition)
+	if not handle:
+		raise ValueError(f"Binary Ninja rejected the MCP group '{name}'")
+	return ToolGroup(handle)
+
+
 def register_tool(
 	name: str,
 	description: str,
@@ -419,12 +516,14 @@ def register_tool(
 	scope: McpToolScope = McpToolScope.BinaryViewScope,
 	annotations: McpToolAnnotation = McpToolAnnotation(0),
 	output_schema: Optional[dict] = None,
+	group: Optional[ToolGroup] = None,
 ) -> Tool:
 	"""
 	Registers a tool for the life of the process.
 
 	:param handler: Called as ``handler(call, arguments)`` with the decoded arguments object. Returns a
 		``str``, ``dict``, :py:class:`ToolResult` or ``None``, or raises :py:class:`ToolError`.
+	:param group: The :py:class:`ToolGroup` the tool belongs to. Tools without one belong to the ``other`` group.
 	:raises ValueError: The definition is invalid or its name is already registered.
 	"""
 	registered = _RegisteredTool(handler)
@@ -436,6 +535,7 @@ def register_tool(
 	definition.outputSchema = json.dumps(output_schema) if output_schema is not None else None
 	definition.scope = scope
 	definition.annotations = annotations
+	definition.group = group.handle if group is not None else None
 	handle = core.BNRegisterMcpTool(definition, registered.callbacks)
 	if not handle:
 		raise ValueError(f"Binary Ninja rejected the MCP tool '{name}'; see the log for why")
@@ -713,6 +813,7 @@ def tool(
 	idempotent: bool = False,
 	open_world: bool = False,
 	output_schema: Optional[dict] = None,
+	group: Optional[ToolGroup] = None,
 ):
 	"""
 	Registers the decorated function as a tool. The function's first parameter receives the
@@ -730,7 +831,8 @@ def tool(
 
 	Use it with parentheses or without, as ``@mcp.tool()`` or ``@mcp.tool``.
 
-	The tool's name defaults to the function's name. Arguments are checked before the function runs, and
+	The tool's name defaults to the function's name. ``group`` is the :py:class:`ToolGroup` the tool belongs
+	to, or the ``other`` group when omitted. Arguments are checked before the function runs, and
 	a missing, invalid or undeclared argument produces an ``invalid_params`` error without calling it.
 	"""
 	if callable(name):
@@ -792,6 +894,7 @@ def tool(
 			scope=scope,
 			annotations=annotations,
 			output_schema=output_schema,
+			group=group,
 		)
 		return function
 

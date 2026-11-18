@@ -189,3 +189,80 @@ pub extern "C" fn CorePluginInit() -> bool {
 ```
 
 A tool that panics produces an `internal_error` result when the plugin is built with `panic = "unwind"`. Under `panic = "abort"`, which the Rust plugins bundled with Binary Ninja use, a panic ends the process.
+
+## Tool Groups
+
+A plugin can place its tools in a group that the user can enable or disable. Registering a group adds a boolean setting, `mcp.groups.<name>`, which appears in settings as "Enable *title* Tools". Its description is the group's description followed by "Disabling this group hides its tools and rejects calls to them."
+
+- **Names** follow the same rules as tool names. Prefix yours with your plugin's name.
+- **Title and description** are required.
+- **Defaults.** A group is enabled until the user changes its setting. It can instead be registered as disabled by default.
+- **Membership.** Register the group first, then pass it when registering each tool. A tool without a group belongs to the `other` group, which the user can disable with `mcp.groups.other`. The `builtin` group holds Binary Ninja's own tools and has no setting.
+- **Disabled groups.** The MCP server leaves their tools out of the tool list, and calls to them return a `group_disabled` error. Clients cache the tool list, so the user should reconnect the client after changing the setting.
+- **Repeat registration.** Registering the same name again returns the existing group if the title, description and default all match. If any of them differs, registration fails and the existing group is unchanged.
+
+In Python, pass the group to the `tool` decorator or to `register_tool`. `register_group` raises `ValueError` when the group is rejected, and takes `enabled_by_default=False` to start disabled.
+
+```python
+from binaryninja import mcp
+
+group = mcp.register_group("myplugin", "My Plugin", "Inspect the functions in a binary.")
+
+@mcp.tool(read_only=True, group=group)
+def myplugin_function_count(call: mcp.ToolCall) -> dict:
+	"""Count the functions in the binary."""
+	return {"count": len(call.binary_view.functions)}
+```
+
+In C++, pass the group to the builder's `InGroup`, or set `ToolDefinition::group` when calling `RegisterTool`. `ToolGroup::Register` returns null when the group is rejected. Set `ToolGroupDefinition::enabledByDefault` to `false` to start disabled.
+
+```cpp
+extern "C" BINARYNINJAPLUGIN bool CorePluginInit()
+{
+	Ref<ToolGroup> group = ToolGroup::Register({"myplugin", "My Plugin", "Inspect the functions in a binary."});
+	if (!group)
+		return false;
+
+	MakeTool({"myplugin_function_count", "Count Functions", "Count the functions in the binary.",
+				 Scope::BinaryView, ReadOnlyHint})
+		.InGroup(group)
+		.Register([](ToolCall& call) {
+			size_t count = call.GetBinaryView()->GetAnalysisFunctionList().size();
+			return ToolResult::Text(std::to_string(count));
+		});
+	return true;
+}
+```
+
+In Rust, pass the group to `McpToolInfo::with_group`. `McpToolGroup::register` returns `None` when the group is rejected. Set `McpToolGroupDefinition::enabled_by_default` to `false` to start disabled.
+
+```rust
+use binaryninja::mcp::tool::*;
+use binaryninja::rc::Ref;
+use serde_json::{json, Value};
+
+struct FunctionCount(Ref<McpToolGroup>);
+
+impl McpTool for FunctionCount {
+    fn definition(&self) -> McpToolDefinition {
+        McpToolInfo::new("myplugin_function_count", "Count the functions in the binary.")
+            .with_group(self.0.clone())
+            .with_input_schema(empty_input_schema())
+    }
+
+    fn invoke(&self, call: &McpToolCall, _arguments: Value) -> Result<McpToolResult, McpToolError> {
+        let view = call.require_binary_view()?;
+        Ok(McpToolResult::structured(json!({ "count": view.functions().len() })))
+    }
+}
+
+#[no_mangle]
+#[allow(non_snake_case)]
+pub extern "C" fn CorePluginInit() -> bool {
+    let definition = McpToolGroupDefinition::new("myplugin", "My Plugin", "Inspect the functions in a binary.");
+    let Some(group) = McpToolGroup::register(&definition) else {
+        return false;
+    };
+    register_mcp_tool(FunctionCount(group)).is_some()
+}
+```

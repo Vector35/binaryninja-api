@@ -4,8 +4,8 @@ use binaryninja::headless::Session;
 use binaryninja::mcp::server::{create_mcp_tool, invoke_mcp_tool, McpToolCallHost};
 use binaryninja::mcp::tool::{
     empty_input_schema, register_mcp_tool, CoreMcpTool, McpIntegerExpression, McpTool,
-    McpToolAnnotations, McpToolCall, McpToolDefinition, McpToolError, McpToolInfo, McpToolResult,
-    McpToolScope,
+    McpToolAnnotations, McpToolCall, McpToolDefinition, McpToolError, McpToolGroup,
+    McpToolGroupDefinition, McpToolInfo, McpToolResult, McpToolScope,
 };
 use binaryninja::rc::Ref;
 use serde_json::{json, Value};
@@ -153,6 +153,72 @@ fn error_code(result: &Value) -> &str {
     result["structuredContent"]["errorCode"]
         .as_str()
         .unwrap_or_default()
+}
+
+#[test]
+fn registers_groups_and_retains_tool_membership() {
+    let _session = Session::new().expect("Failed to initialize session");
+    let definition =
+        McpToolGroupDefinition::new("rust_mcp_group", "Rust Group", "Test grouped tools.");
+    let group = McpToolGroup::register(&definition).expect("group registration failed");
+    assert_eq!(group.name(), "rust_mcp_group");
+    assert_eq!(group.title(), "Rust Group");
+    assert_eq!(group.description(), "Test grouped tools.");
+    assert!(group.enabled_by_default());
+    assert!(group.enabled());
+    assert_eq!(McpToolGroup::register(&definition), Some(group.clone()));
+    assert_eq!(
+        McpToolGroup::from_name("rust_mcp_group"),
+        Some(group.clone())
+    );
+    assert!(McpToolGroup::list()
+        .iter()
+        .any(|item| item.name() == group.name()));
+
+    struct GroupedTool(&'static str, Ref<McpToolGroup>);
+
+    impl McpTool for GroupedTool {
+        fn definition(&self) -> McpToolDefinition {
+            McpToolInfo::new(self.0, "Return a value.")
+                .with_scope(McpToolScope::GlobalScope)
+                .with_group(self.1.clone())
+                .with_input_schema(empty_input_schema())
+        }
+
+        fn invoke(
+            &self,
+            _call: &McpToolCall,
+            _arguments: Value,
+        ) -> Result<McpToolResult, McpToolError> {
+            Ok(McpToolResult::structured(json!({"value": 17})))
+        }
+    }
+
+    let tool = register_mcp_tool(GroupedTool("rust_mcp_grouped_tool", group.clone()))
+        .expect("tool registration failed");
+    drop(group);
+    assert_eq!(tool.group().name(), "rust_mcp_group");
+    assert_eq!(
+        invoke(&tool, &json!({}), None)["structuredContent"]["value"],
+        17
+    );
+
+    let mut disabled_definition = McpToolGroupDefinition::new(
+        "rust_mcp_disabled_group",
+        "Rust Disabled Group",
+        "Test a group that is disabled by default.",
+    );
+    disabled_definition.enabled_by_default = false;
+    let disabled_group =
+        McpToolGroup::register(&disabled_definition).expect("group registration failed");
+    assert!(!disabled_group.enabled());
+    let disabled_tool = register_mcp_tool(GroupedTool("rust_mcp_disabled_tool", disabled_group))
+        .expect("tool registration failed");
+    assert!(!disabled_tool.enabled());
+    assert_eq!(
+        error_code(&invoke(&disabled_tool, &json!({}), None)),
+        "group_disabled"
+    );
 }
 
 #[test]

@@ -24,6 +24,8 @@ Use your MCP client's tool listing UI or command to see the complete set of tool
 
 Plugins can add their own tools, which both server variants offer alongside the built-in ones. See [Writing MCP Tools](../dev/mcp-tools.md).
 
+Plugins can register tool groups, which appear as boolean settings under `mcp.groups`. Disabling a group hides its tools and rejects calls to them. The built-in tools are always available. Reconnect your MCP client after changing these settings so it loads the updated tool list.
+
 ## Tool Calling Conventions
 
 The MCP server exposes Binary Ninja state through a small set of identifiers and conventions. These are worth understanding because they differ from many REST APIs.

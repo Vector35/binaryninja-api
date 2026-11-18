@@ -43,6 +43,155 @@ bitflags::bitflags! {
     }
 }
 
+/// Everything needed to register a tool group with [`McpToolGroup::register`].
+#[derive(Clone, Debug)]
+pub struct McpToolGroupDefinition {
+    /// Identifies the group in the `mcp.groups.<name>` setting. Must follow the same rules as a
+    /// tool name.
+    pub name: String,
+    /// The name the user sees for the group in settings.
+    pub title: String,
+    /// What the group's tools do, shown with the group's setting.
+    pub description: String,
+    /// Whether the group is enabled until the user changes its setting.
+    pub enabled_by_default: bool,
+}
+
+impl McpToolGroupDefinition {
+    /// A group that is enabled by default.
+    pub fn new(
+        name: impl Into<String>,
+        title: impl Into<String>,
+        description: impl Into<String>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            title: title.into(),
+            description: description.into(),
+            enabled_by_default: true,
+        }
+    }
+}
+
+/// A group of tools that the user can enable or disable together with the `mcp.groups.<name>`
+/// setting. Disabling a group hides its tools from MCP clients and rejects calls to them.
+#[derive(PartialEq, Eq, Hash)]
+pub struct McpToolGroup {
+    handle: *mut BNMcpToolGroup,
+}
+
+impl McpToolGroup {
+    unsafe fn from_raw(handle: *mut BNMcpToolGroup) -> Self {
+        debug_assert!(!handle.is_null());
+        Self { handle }
+    }
+
+    unsafe fn ref_from_raw(handle: *mut BNMcpToolGroup) -> Ref<Self> {
+        Ref::new(Self::from_raw(handle))
+    }
+
+    /// Registers a group for the life of the process, along with its `mcp.groups.<name>` setting.
+    /// Returns `None` when the definition is invalid or conflicts with a group of the same name, or
+    /// when a string in it contains a NUL.
+    pub fn register(definition: &McpToolGroupDefinition) -> Option<Ref<Self>> {
+        let name = CString::new(definition.name.as_str()).ok()?;
+        let title = CString::new(definition.title.as_str()).ok()?;
+        let description = CString::new(definition.description.as_str()).ok()?;
+        let definition = BNMcpToolGroupDefinition {
+            name: name.as_ptr(),
+            title: title.as_ptr(),
+            description: description.as_ptr(),
+            enabledByDefault: definition.enabled_by_default,
+        };
+        let handle = unsafe { BNRegisterMcpToolGroup(&definition) };
+        (!handle.is_null()).then(|| unsafe { Self::ref_from_raw(handle) })
+    }
+
+    /// Every registered group.
+    pub fn list() -> Array<Self> {
+        let mut count = 0;
+        let groups = unsafe { BNGetMcpToolGroupList(&mut count) };
+        unsafe { Array::new(groups, count, ()) }
+    }
+
+    /// The group registered under `name`, if there is one.
+    pub fn from_name(name: &str) -> Option<Ref<Self>> {
+        let name = name.to_cstr();
+        let handle = unsafe { BNGetMcpToolGroupByName(name.as_ptr()) };
+        (!handle.is_null()).then(|| unsafe { Self::ref_from_raw(handle) })
+    }
+
+    /// The name used in the group's `mcp.groups.<name>` setting.
+    pub fn name(&self) -> String {
+        unsafe { BnString::into_string(BNGetMcpToolGroupName(self.handle)) }
+    }
+
+    /// The name the user sees for the group in settings.
+    pub fn title(&self) -> String {
+        unsafe { BnString::into_string(BNGetMcpToolGroupTitle(self.handle)) }
+    }
+
+    /// What the group's tools do.
+    pub fn description(&self) -> String {
+        unsafe { BnString::into_string(BNGetMcpToolGroupDescription(self.handle)) }
+    }
+
+    /// Whether the group is enabled until the user changes its setting.
+    pub fn enabled_by_default(&self) -> bool {
+        unsafe { BNIsMcpToolGroupEnabledByDefault(self.handle) }
+    }
+
+    /// Whether the user currently has the group enabled.
+    pub fn enabled(&self) -> bool {
+        unsafe { BNIsMcpToolGroupEnabled(self.handle) }
+    }
+}
+
+impl fmt::Debug for McpToolGroup {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("McpToolGroup")
+            .field("name", &self.name())
+            .finish()
+    }
+}
+
+unsafe impl Send for McpToolGroup {}
+unsafe impl Sync for McpToolGroup {}
+
+impl ToOwned for McpToolGroup {
+    type Owned = Ref<Self>;
+
+    fn to_owned(&self) -> Self::Owned {
+        unsafe { RefCountable::inc_ref(self) }
+    }
+}
+
+unsafe impl RefCountable for McpToolGroup {
+    unsafe fn inc_ref(handle: &Self) -> Ref<Self> {
+        Self::ref_from_raw(BNNewMcpToolGroupReference(handle.handle))
+    }
+
+    unsafe fn dec_ref(handle: &Self) {
+        BNFreeMcpToolGroup(handle.handle);
+    }
+}
+
+impl CoreArrayProvider for McpToolGroup {
+    type Raw = *mut BNMcpToolGroup;
+    type Context = ();
+    type Wrapped<'a> = Guard<'a, McpToolGroup>;
+}
+
+unsafe impl CoreArrayProviderInner for McpToolGroup {
+    unsafe fn free(raw: *mut Self::Raw, count: usize, _context: &Self::Context) {
+        BNFreeMcpToolGroupList(raw, count);
+    }
+
+    unsafe fn wrap_raw<'a>(raw: &'a Self::Raw, context: &'a Self::Context) -> Self::Wrapped<'a> {
+        Guard::new(McpToolGroup::from_raw(*raw), context)
+    }
+}
+
 /// Everything about a tool except its input schema.
 #[derive(Clone, Debug)]
 pub struct McpToolInfo {
@@ -52,6 +201,8 @@ pub struct McpToolInfo {
     pub scope: McpToolScope,
     pub annotations: McpToolAnnotations,
     pub output_schema: Option<Value>,
+    /// The group the tool belongs to. Tools without one are always enabled and cannot be disabled by the user.
+    pub group: Option<Ref<McpToolGroup>>,
 }
 
 impl McpToolInfo {
@@ -64,6 +215,7 @@ impl McpToolInfo {
             scope: McpToolScope::BinaryViewScope,
             annotations: McpToolAnnotations::empty(),
             output_schema: None,
+            group: None,
         }
     }
 
@@ -79,6 +231,12 @@ impl McpToolInfo {
 
     pub fn with_annotations(mut self, annotations: McpToolAnnotations) -> Self {
         self.annotations = annotations;
+        self
+    }
+
+    /// Places the tool in `group`.
+    pub fn with_group(mut self, group: Ref<McpToolGroup>) -> Self {
+        self.group = Some(group);
         self
     }
 
@@ -410,6 +568,11 @@ pub(super) fn create_with<T: McpTool>(
             .map_or(ptr::null(), |schema| schema.as_ptr()),
         scope: definition.info.scope,
         annotations: definition.info.annotations.bits(),
+        group: definition
+            .info
+            .group
+            .as_ref()
+            .map_or(ptr::null_mut(), |group| group.handle),
     };
 
     extern "C" fn cb_free_object<T: McpTool>(ctxt: *mut c_void) {
@@ -464,6 +627,11 @@ impl CoreMcpTool {
 
     pub fn name(&self) -> String {
         unsafe { BnString::into_string(BNGetMcpToolName(self.handle)) }
+    }
+
+    /// The group the tool belongs to.
+    pub fn group(&self) -> Ref<McpToolGroup> {
+        unsafe { McpToolGroup::ref_from_raw(BNGetMcpToolGroup(self.handle)) }
     }
 
     pub fn title(&self) -> String {

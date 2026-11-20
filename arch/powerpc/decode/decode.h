@@ -231,6 +231,7 @@ extern "C" {
 		PPC_REG_GQR7,
 		PPC_REG_FPSCR,
 		PPC_REG_MSR,
+		PPC_REG_SPEFSCR,
 	};
 
 #ifndef __cplusplus

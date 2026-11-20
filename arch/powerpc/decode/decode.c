@@ -1373,11 +1373,24 @@ static InstructionId DecodeSpe0x04(uint32_t word32, uint32_t decodeFlags)
 
 			return PPC_ID_SPE_EVFSTSTEQ;
 
+		// Enhanced scalar EFS (SPE2), using the full 11-bit subopcode.
+		case 688:
+			return PPC_ID_SPE_EFSMAX;
+
+		case 689:
+			return PPC_ID_SPE_EFSMIN;
+
 		case 704:
 			return PPC_ID_SPE_EFSADD;
 
 		case 705:
 			return PPC_ID_SPE_EFSSUB;
+
+		case 706:
+			return PPC_ID_SPE_EFSMADD;
+
+		case 707:
+			return PPC_ID_SPE_EFSMSUB;
 
 		case 708:
 			if (b != 0)
@@ -1397,11 +1410,24 @@ static InstructionId DecodeSpe0x04(uint32_t word32, uint32_t decodeFlags)
 
 			return PPC_ID_SPE_EFSNEG;
 
+		case 711:
+			// Canonical SPE2 form: efssqrt rD, rA; rB must be zero.
+			if (b != 0)
+				return PPC_ID_INVALID;
+
+			return PPC_ID_SPE_EFSSQRT;
+
 		case 712:
 			return PPC_ID_SPE_EFSMUL;
 
 		case 713:
 			return PPC_ID_SPE_EFSDIV;
+
+		case 714:
+			return PPC_ID_SPE_EFSNMADD;
+
+		case 715:
+			return PPC_ID_SPE_EFSNMSUB;
 
 		case 716:
 			if ((word32 & 0x00600000) != 0)

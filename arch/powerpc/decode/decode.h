@@ -1830,6 +1830,15 @@ extern "C" {
 		PPC_ID_VLE_SE_SUB,
 		PPC_ID_VLE_SE_SUBF,
 		PPC_ID_VLE_SE_SUBIx,
+
+		// These new SPE IDs were appended to preserve existing instruction identifiers and the VLE ID range.
+		PPC_ID_SPE_EFSMADD,
+		PPC_ID_SPE_EFSMSUB,
+		PPC_ID_SPE_EFSNMADD,
+		PPC_ID_SPE_EFSNMSUB,
+		PPC_ID_SPE_EFSMAX,
+		PPC_ID_SPE_EFSMIN,
+		PPC_ID_SPE_EFSSQRT,
 	};
 
 #ifndef __cplusplus

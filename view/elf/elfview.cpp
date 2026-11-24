@@ -562,53 +562,23 @@ bool ElfView::Init()
 		if (i.type == ELF_PT_DYNAMIC)
 		{
 			uint64_t entrySize = m_elf32 ? 8 : 16;
-
-			bool foundMatch = false;
-			for (size_t j = 1; j < m_elfSections.size(); j++)
-			{
-				uint64_t adjustedSectionAddr = m_elfSections[j].address + imageBaseAdjustment;
-
-				if (m_elfSections[j].type != ELF_SHT_DYNAMIC)
-					continue;
-				if (adjustedSectionAddr != adjustedVirtualAddr)
-					continue;
-				if (m_elfSections[j].size != i.memorySize)
-					continue;
-				if (m_elfSections[j].entrySize != entrySize)
-					continue;
-				if (ReadStringTable(reader, m_sectionStringTable, m_elfSections[j].name) != ".dynamic")
-					continue;
-				foundMatch = true;
-				break;
-			}
-
-			if (!foundMatch)
+			if (!HasSectionHeaderForSegment(reader, i, ELF_SHT_DYNAMIC, ".dynamic", entrySize))
 				AddAutoSection(".dynamic", adjustedVirtualAddr, i.memorySize, ReadOnlyDataSectionSemantics, "DYNAMIC", i.align, entrySize);
 		}
 		else if (i.type == ELF_PT_INTERP)
 		{
-			bool foundMatch = false;
-			for (size_t j = 1; j < m_elfSections.size(); j++)
-			{
-				uint64_t adjustedSectionAddr = m_elfSections[j].address + imageBaseAdjustment;
-
-				if (m_elfSections[j].type != ELF_SHT_PROGBITS)
-					continue;
-				if (adjustedSectionAddr != adjustedVirtualAddr)
-					continue;
-				if (m_elfSections[j].size != i.memorySize)
-					continue;
-				if (ReadStringTable(reader, m_sectionStringTable, m_elfSections[j].name) != ".interp")
-					continue;
-				foundMatch = true;
-				break;
-			}
-
-			if (!foundMatch)
+			if (!HasSectionHeaderForSegment(reader, i, ELF_SHT_PROGBITS, ".interp"))
 				AddAutoSection(".interp", adjustedVirtualAddr, i.memorySize, ReadOnlyDataSectionSemantics, "PROGBITS", i.align);
 
 			DefineDataVariable(adjustedVirtualAddr, Type::ArrayType(Type::IntegerType(1, true), i.fileSize));
 			DefineAutoSymbol(new Symbol(DataSymbol, "__elf_interp", adjustedVirtualAddr, LocalBinding));
+		}
+		else if (i.type == ELF_PT_GNU_EH_FRAME)
+		{
+			// Nothing validates the size of this segment, so the section is clamped to the PT_LOAD segment that holds it.
+			uint64_t loadedSize = LoadedSizeOfSegment(i);
+			if (loadedSize && !HasSectionHeaderForSegment(reader, i, ELF_SHT_PROGBITS, ".eh_frame_hdr"))
+				AddAutoSection(".eh_frame_hdr", adjustedVirtualAddr, loadedSize, ReadOnlyDataSectionSemantics, "PROGBITS", i.align);
 		}
 	}
 
@@ -2817,6 +2787,46 @@ string ElfView::ReadStringTable(BinaryReader& reader, const Elf64SectionHeader& 
 
 	const std::vector<char>& tableCache = itr->second;
 	return std::string(&tableCache[offset], strlen(tableCache.data() + offset));
+}
+
+
+uint64_t ElfView::LoadedSizeOfSegment(const Elf64ProgramHeader& segment) const
+{
+	for (const auto& load : m_programHeaders)
+	{
+		if (load.type != ELF_PT_LOAD || segment.virtualAddress < load.virtualAddress)
+			continue;
+
+		uint64_t offset = segment.virtualAddress - load.virtualAddress;
+		if (offset < load.memorySize)
+			return std::min(segment.memorySize, load.memorySize - offset);
+	}
+
+	return 0;
+}
+
+
+bool ElfView::HasSectionHeaderForSegment(BinaryReader& reader, const Elf64ProgramHeader& segment, uint32_t type,
+	std::string_view name, std::optional<uint64_t> entrySize)
+{
+	for (size_t i = 1; i < m_elfSections.size(); i++)
+	{
+		const Elf64SectionHeader& section = m_elfSections[i];
+		if (section.type != type)
+			continue;
+		if (section.address != segment.virtualAddress)
+			continue;
+		if (section.size != segment.memorySize)
+			continue;
+		if (entrySize && section.entrySize != *entrySize)
+			continue;
+		if (ReadStringTable(reader, m_sectionStringTable, section.name) != name)
+			continue;
+
+		return true;
+	}
+
+	return false;
 }
 
 

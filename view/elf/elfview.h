@@ -2,6 +2,8 @@
 
 #include "binaryninjaapi.h"
 #include <exception>
+#include <optional>
+#include <string_view>
 
 #define ELF_PT_NULL    0
 #define ELF_PT_LOAD    1
@@ -548,6 +550,13 @@ namespace BinaryNinja
 		void ApplyTypesToParentStringTable(const Elf64SectionHeader& section, const bool offset = true);
 		void ApplyTypesToStringTable(const Elf64SectionHeader& section, const int64_t imageBaseAdjustment, const bool offset = true);
 		std::string ReadStringTable(BinaryReader& view, const Elf64SectionHeader& section, uint64_t offset);
+		// Returns the number of bytes of `segment` that lie in the PT_LOAD segment containing its start,
+		// or 0 if no PT_LOAD segment contains it.
+		uint64_t LoadedSizeOfSegment(const Elf64ProgramHeader& segment) const;
+		// Returns true if a section header of type `type` named `name` covers exactly the memory of
+		// `segment`. If `entrySize` is given, the section's entry size must match it.
+		bool HasSectionHeaderForSegment(BinaryReader& reader, const Elf64ProgramHeader& segment, uint32_t type,
+			std::string_view name, std::optional<uint64_t> entrySize = std::nullopt);
 		bool ParseSymbolTableEntry(BinaryReader& reader, ElfSymbolTableEntry& entry, uint64_t sym,
 			const Elf64SectionHeader& symbolTable, const Elf64SectionHeader& stringTable, bool dynamic);
 

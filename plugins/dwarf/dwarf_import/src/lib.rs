@@ -18,6 +18,7 @@ mod dwarfdebuginfo;
 mod functions;
 mod helpers;
 mod types;
+mod unwind_function_starts;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -915,6 +916,10 @@ fn plugin_init() {
     );
 
     DebugInfoParser::register("DWARF", DWARFParser {});
+
+    if unwind_function_starts::register_activity().is_err() {
+        tracing::error!("Failed to register the unwind table function starts activity");
+    }
 }
 
 #[no_mangle]

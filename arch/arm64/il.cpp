@@ -2741,10 +2741,13 @@ bool GetLowLevelILForInstruction(
 		}
 		case EXARMO_AARCH64_ENC_MovMovn32Movewide:
 		case EXARMO_AARCH64_ENC_MovMovn64Movewide:
+			il.AddInstruction(ILSETREG_O(operand1,
+				ReadILOperand(il, operand2, REGSZ_O(operand1), addr)));
+			break;
 		case EXARMO_AARCH64_ENC_Movn32Movewide:
 		case EXARMO_AARCH64_ENC_Movn64Movewide:
 			il.AddInstruction(ILSETREG_O(operand1,
-				ReadILOperand(il, operand2, REGSZ_O(operand1), addr)));
+				il.Not(REGSZ_O(operand1), ReadILOperand(il, operand2, REGSZ_O(operand1), addr))));
 			break;
 		case EXARMO_AARCH64_ENC_MovInsAsimdinsIrR:
 		case EXARMO_AARCH64_ENC_InsAsimdinsIrR:

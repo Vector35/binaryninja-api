@@ -87,13 +87,14 @@ fn modify_project() {
     assert!(project.store_metadata("key", data_1.as_ref()));
     assert_eq!(
         data_1.get_string().unwrap(),
-        project.query_metadata("key").get_string().unwrap()
+        project.query_metadata("key").unwrap().get_string().unwrap()
     );
     project.remove_metadata("key");
+    assert!(project.query_metadata("key").is_none());
     assert!(project.store_metadata("key", data_2.as_ref()));
     assert_eq!(
         data_2.get_string().unwrap(),
-        project.query_metadata("key").get_string().unwrap()
+        project.query_metadata("key").unwrap().get_string().unwrap()
     );
 
     // create file that will be imported to the project
@@ -274,7 +275,7 @@ fn modify_project() {
     // verify metadata
     assert_eq!(
         data_2.get_string().unwrap(),
-        project.query_metadata("key").get_string().unwrap()
+        project.query_metadata("key").unwrap().get_string().unwrap()
     );
 
     // check folders

@@ -114,6 +114,7 @@ class BINARYNINJAUIAPI ContainerBrowser : public QDialog
 	void extractItem(TransformContextRef context);
 	void exportItem(TransformContextRef context);
 	void promptForPassword(TransformContextRef context, bool tryCachedPassword = false);
+	void promptForTransformParameters(TransformContextRef context, TransformRef xform);
 	void showContextMenu(const QPoint& position);
 	static QString toHexDump(const QByteArray& data, int bytesPerLine = 16);
 	static QString formatMetadata(BinaryNinja::Ref<BinaryNinja::Metadata> metadata, int indent = 0);

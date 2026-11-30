@@ -160,7 +160,7 @@ The browser supports:
 
 - **Filtering**: Use the search box at the top to filter by name, type, or path
 - **Password Protection**: Binary Ninja will attempt common passwords (configurable via [`files.container.defaultPasswords`](settings.md#files.container.defaultPasswords)) before prompting for manual entry
-- **Custom Extraction**: Right-click any entry to access "Extract With" options, allowing you to apply different transforms (Base64, Hex, etc.) to decode content
+- **Custom Extraction**: Right-click any entry to access "Extract With" options, allowing you to apply different transforms (Base64, Hex, etc.) to decode content. Transforms that require parameters, such as the key and initialization vector for AES-128 CBC, prompt for them before extracting. To change them, or to provide parameters a detected container format needs, choose **Set Parameters...** from the right-click menu of the item, or double-click a member that failed to extract
 - **Metadata Display**: For containers that include embedded metadata, the associated information is displayed in the preview pane on the right.
 
 #### Virtual Paths

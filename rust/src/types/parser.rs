@@ -297,6 +297,18 @@ unsafe impl CoreArrayProviderInner for CoreTypeParser {
     }
 }
 
+/// Format parser diagnostics in order, including source locations and warning and error counts.
+pub fn format_parse_errors(errors: impl IntoIterator<Item = TypeParserError>) -> String {
+    let mut raw: Vec<_> = errors.into_iter().map(TypeParserError::into_raw).collect();
+    let message = unsafe {
+        BnString::into_string(BNFormatTypeParserParseErrors(raw.as_mut_ptr(), raw.len()))
+    };
+    for error in raw {
+        TypeParserError::free_raw(error);
+    }
+    message
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TypeParserError {
     pub severity: TypeParserErrorSeverity,

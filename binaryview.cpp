@@ -4373,20 +4373,17 @@ bool BinaryView::ParseTypeString(const string& source, map<QualifiedName, Ref<Ty
 	if (!ok)
 		return false;
 
-	for (size_t i = 0; i < result.typeCount; i++)
+	for (const auto& parsed : ParseAPIStructList<ParsedType>(result.types, result.typeCount))
 	{
-		QualifiedName name = QualifiedName::FromAPIStruct(&result.types[i].name);
-		types[name] = new Type(BNNewTypeReference(result.types[i].type));
+		types[parsed.name] = parsed.type;
 	}
-	for (size_t i = 0; i < result.variableCount; i++)
+	for (const auto& parsed : ParseAPIStructList<ParsedType>(result.variables, result.variableCount))
 	{
-		QualifiedName name = QualifiedName::FromAPIStruct(&result.variables[i].name);
-		variables[name] = new Type(BNNewTypeReference(result.variables[i].type));
+		variables[parsed.name] = parsed.type;
 	}
-	for (size_t i = 0; i < result.functionCount; i++)
+	for (const auto& parsed : ParseAPIStructList<ParsedType>(result.functions, result.functionCount))
 	{
-		QualifiedName name = QualifiedName::FromAPIStruct(&result.functions[i].name);
-		functions[name] = new Type(BNNewTypeReference(result.functions[i].type));
+		functions[parsed.name] = parsed.type;
 	}
 	BNFreeTypeParserResult(&result);
 	return true;
@@ -4419,35 +4416,7 @@ bool BinaryView::ParseTypesFromSource(const string& source, const vector<string>
 	if (!ok)
 		return false;
 
-	result.types.clear();
-	for (size_t j = 0; j < apiResult.typeCount; ++j)
-	{
-		result.types.push_back({
-			QualifiedName::FromAPIStruct(&apiResult.types[j].name),
-			new Type(BNNewTypeReference(apiResult.types[j].type)),
-			apiResult.types[j].isUser
-		});
-	}
-
-	result.variables.clear();
-	for (size_t j = 0; j < apiResult.variableCount; ++j)
-	{
-		result.variables.push_back({
-			QualifiedName::FromAPIStruct(&apiResult.variables[j].name),
-			new Type(BNNewTypeReference(apiResult.variables[j].type)),
-			apiResult.variables[j].isUser
-		});
-	}
-
-	result.functions.clear();
-	for (size_t j = 0; j < apiResult.functionCount; ++j)
-	{
-		result.functions.push_back({
-			QualifiedName::FromAPIStruct(&apiResult.functions[j].name),
-			new Type(BNNewTypeReference(apiResult.functions[j].type)),
-			apiResult.functions[j].isUser
-		});
-	}
+	result = TypeParserResult::FromAPIStruct(&apiResult);
 
 	BNFreeTypeParserResult(&apiResult);
 	return true;

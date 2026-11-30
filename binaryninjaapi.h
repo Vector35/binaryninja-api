@@ -11067,6 +11067,10 @@ namespace BinaryNinja {
 		ParsedType(const QualifiedName& name, const Ref<Type>& type, bool isUser): name(name), type(type), isUser(isUser)
 		{}
 
+		BNParsedType ToAPIStruct() const;
+		static ParsedType FromAPIStruct(const BNParsedType* object);
+		static void FreeAPIStruct(BNParsedType* object);
+
 		bool operator<(const ParsedType& other) const
 		{
 			if (isUser != other.isUser)
@@ -11083,6 +11087,10 @@ namespace BinaryNinja {
 		std::vector<ParsedType> types;
 		std::vector<ParsedType> variables;
 		std::vector<ParsedType> functions;
+
+		BNTypeParserResult ToAPIStruct() const;
+		static TypeParserResult FromAPIStruct(const BNTypeParserResult* object);
+		static void FreeAPIStruct(BNTypeParserResult* object);
 	};
 
 	/*!
@@ -11102,6 +11110,10 @@ namespace BinaryNinja {
 		{
 
 		}
+
+		BNTypeParserError ToAPIStruct() const;
+		static TypeParserError FromAPIStruct(const BNTypeParserError* object);
+		static void FreeAPIStruct(BNTypeParserError* object);
 	};
 
 	/*!

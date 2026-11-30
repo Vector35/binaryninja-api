@@ -59,7 +59,7 @@ pub use container::TypeContainer;
 pub use enumeration::{Enumeration, EnumerationBuilder, EnumerationMember};
 pub use library::{NamedTypeDeclaration, TypeLibrary};
 pub use parser::{
-    CoreTypeParser, ParsedType, TypeParser, TypeParserError, TypeParserErrorSeverity,
+    format_parse_errors, CoreTypeParser, ParsedType, TypeParser, TypeParserError, TypeParserErrorSeverity,
     TypeParserResult,
 };
 pub use printer::{CoreTypePrinter, TypePrinter};

@@ -22,7 +22,7 @@ import abc
 import ctypes
 import dataclasses
 from json import dumps
-from typing import List, Tuple, Optional, Dict, Any
+from typing import List, Tuple, Optional, Dict, Any, Sequence
 
 import sys
 import traceback
@@ -245,6 +245,12 @@ class _TypeParserMetaclass(type):
 class TypeParser(metaclass=_TypeParserMetaclass):
 	name = None
 	_registered_parsers = []
+
+	@staticmethod
+	def format_parse_errors(errors: Sequence[TypeParserError]) -> str:
+		"""Format parser diagnostics in order, including source locations and warning and error counts."""
+		raw = (core.BNTypeParserError * len(errors))(*(error._to_core_struct() for error in errors))
+		return core.BNFormatTypeParserParseErrors(raw, len(errors)) or ""
 
 	def __init__(self, handle=None):
 		if handle is not None:

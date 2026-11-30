@@ -19,6 +19,7 @@
 // IN THE SOFTWARE.
 
 #include "binaryninjaapi.h"
+#include "ffi.h"
 
 using namespace BinaryNinja;
 
@@ -364,16 +365,8 @@ bool TypeContainer::ParseTypeString(
 	auto success = BNTypeContainerParseTypeString(m_object, source.c_str(), importDependencies, &apiResult,
 		&apiErrors, &errorCount);
 
-	for (size_t j = 0; j < errorCount; j ++)
-	{
-		TypeParserError error;
-		error.severity =  apiErrors[j].severity,
-			error.message =  apiErrors[j].message,
-			error.fileName =  apiErrors[j].fileName,
-			error.line =  apiErrors[j].line,
-			error.column =  apiErrors[j].column,
-			errors.push_back(error);
-	}
+	auto parsedErrors = ParseAPIStructList<TypeParserError>(apiErrors, errorCount);
+	errors.insert(errors.end(), parsedErrors.begin(), parsedErrors.end());
 	BNFreeTypeParserErrors(apiErrors, errorCount);
 
 	if (!success)
@@ -433,16 +426,8 @@ bool TypeContainer::ParseTypesFromSource(
 	delete [] apiOptions;
 	delete [] apiIncludeDirs;
 
-	for (size_t j = 0; j < errorCount; j ++)
-	{
-		TypeParserError error;
-		error.severity =  apiErrors[j].severity,
-		error.message =  apiErrors[j].message,
-		error.fileName =  apiErrors[j].fileName,
-		error.line =  apiErrors[j].line,
-		error.column =  apiErrors[j].column,
-		errors.push_back(error);
-	}
+	auto parsedErrors = ParseAPIStructList<TypeParserError>(apiErrors, errorCount);
+	errors.insert(errors.end(), parsedErrors.begin(), parsedErrors.end());
 	BNFreeTypeParserErrors(apiErrors, errorCount);
 
 	if (!success)
@@ -451,35 +436,7 @@ bool TypeContainer::ParseTypesFromSource(
 		return false;
 	}
 
-	result.types.clear();
-	for (size_t j = 0; j < apiResult.typeCount; ++j)
-	{
-		result.types.push_back({
-			QualifiedName::FromAPIStruct(&apiResult.types[j].name),
-			new Type(BNNewTypeReference(apiResult.types[j].type)),
-			apiResult.types[j].isUser
-		});
-	}
-
-	result.variables.clear();
-	for (size_t j = 0; j < apiResult.variableCount; ++j)
-	{
-		result.variables.push_back({
-			QualifiedName::FromAPIStruct(&apiResult.variables[j].name),
-			new Type(BNNewTypeReference(apiResult.variables[j].type)),
-			apiResult.variables[j].isUser
-		});
-	}
-
-	result.functions.clear();
-	for (size_t j = 0; j < apiResult.functionCount; ++j)
-	{
-		result.functions.push_back({
-			QualifiedName::FromAPIStruct(&apiResult.functions[j].name),
-			new Type(BNNewTypeReference(apiResult.functions[j].type)),
-			apiResult.functions[j].isUser
-		});
-	}
+	result = TypeParserResult::FromAPIStruct(&apiResult);
 
 	BNFreeTypeParserResult(&apiResult);
 	return true;

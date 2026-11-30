@@ -1,9 +1,96 @@
 #include "binaryninjaapi.h"
+#include "ffi.h"
 #include <filesystem>
 
 using namespace BinaryNinja;
 using namespace std;
 namespace fs = std::filesystem;
+
+
+BNParsedType ParsedType::ToAPIStruct() const
+{
+	BNParsedType result;
+	result.name = name.ToAPIStruct();
+	result.type = BNNewTypeReference(type->GetObject());
+	result.isUser = isUser;
+	return result;
+}
+
+
+ParsedType ParsedType::FromAPIStruct(const BNParsedType* object)
+{
+	ParsedType result;
+	result.name = QualifiedName::FromAPIStruct(&object->name);
+	result.type = new Type(BNNewTypeReference(object->type));
+	result.isUser = object->isUser;
+	return result;
+}
+
+
+void ParsedType::FreeAPIStruct(BNParsedType* object)
+{
+	QualifiedName::FreeAPIStruct(&object->name);
+	BNFreeType(object->type);
+}
+
+
+BNTypeParserResult TypeParserResult::ToAPIStruct() const
+{
+	BNTypeParserResult result;
+	result.types = AllocAPIStructList<ParsedType>(types, &result.typeCount);
+	result.variables = AllocAPIStructList<ParsedType>(variables, &result.variableCount);
+	result.functions = AllocAPIStructList<ParsedType>(functions, &result.functionCount);
+	return result;
+}
+
+
+TypeParserResult TypeParserResult::FromAPIStruct(const BNTypeParserResult* object)
+{
+	TypeParserResult result;
+	result.types = ParseAPIStructList<ParsedType>(object->types, object->typeCount);
+	result.variables = ParseAPIStructList<ParsedType>(object->variables, object->variableCount);
+	result.functions = ParseAPIStructList<ParsedType>(object->functions, object->functionCount);
+	return result;
+}
+
+
+void TypeParserResult::FreeAPIStruct(BNTypeParserResult* object)
+{
+	FreeAPIStructList<ParsedType>(object->types, object->typeCount);
+	FreeAPIStructList<ParsedType>(object->variables, object->variableCount);
+	FreeAPIStructList<ParsedType>(object->functions, object->functionCount);
+}
+
+
+BNTypeParserError TypeParserError::ToAPIStruct() const
+{
+	BNTypeParserError result;
+	result.severity = severity;
+	result.message = BNAllocString(message.c_str());
+	result.fileName = BNAllocString(fileName.c_str());
+	result.line = line;
+	result.column = column;
+	return result;
+}
+
+
+TypeParserError TypeParserError::FromAPIStruct(const BNTypeParserError* object)
+{
+	TypeParserError result;
+	result.severity = object->severity;
+	result.message = object->message;
+	result.fileName = object->fileName;
+	result.line = object->line;
+	result.column = object->column;
+	return result;
+}
+
+
+void TypeParserError::FreeAPIStruct(BNTypeParserError* object)
+{
+	BNFreeString(object->message);
+	BNFreeString(object->fileName);
+}
 
 
 static std::optional<TypeContainer> ExistingTypesFromAPI(BNTypeContainer* existingTypes)
@@ -87,28 +174,13 @@ std::vector<std::string> TypeParser::ParseOptionsText(const std::string& options
 
 std::string TypeParser::FormatParseErrors(const std::vector<TypeParserError>& errors)
 {
-	std::vector<BNTypeParserError> apiErrors;
-	for (const auto& error: errors)
-	{
-		BNTypeParserError apiError;
-		apiError.severity = error.severity;
-		apiError.message = BNAllocString(error.message.c_str());
-		apiError.fileName = BNAllocString(error.fileName.c_str());
-		apiError.line = error.line;
-		apiError.column = error.column;
-		apiErrors.push_back(apiError);
-	}
+	size_t count;
+	auto* apiErrors = AllocAPIStructList<TypeParserError>(errors, &count);
+	char* formatted = BNFormatTypeParserParseErrors(apiErrors, count);
+	FreeAPIStructList<TypeParserError>(apiErrors, count);
 
-	char* string = BNFormatTypeParserParseErrors(apiErrors.data(), apiErrors.size());
-
-	for (auto& apiError: apiErrors)
-	{
-		BNFreeString(apiError.message);
-		BNFreeString(apiError.fileName);
-	}
-
-	std::string result = string ? string : "";
-	BNFreeString(string);
+	std::string result = formatted ? formatted : "";
+	BNFreeString(formatted);
 	return result;
 }
 
@@ -189,16 +261,7 @@ bool TypeParser::PreprocessSourceCallback(void* ctxt,
 		*output = nullptr;
 	}
 
-	*errorCount = errorsCpp.size();
-	*errors = new BNTypeParserError[errorsCpp.size()];
-	for (size_t i = 0; i < errorsCpp.size(); ++i)
-	{
-		(*errors)[i].severity = errorsCpp[i].severity;
-		(*errors)[i].message = BNAllocString(errorsCpp[i].message.c_str());
-		(*errors)[i].fileName = BNAllocString(errorsCpp[i].fileName.c_str());
-		(*errors)[i].line = errorsCpp[i].line;
-		(*errors)[i].column = errorsCpp[i].column;
-	}
+	AllocAPIStructList<TypeParserError>(errorsCpp, errors, errorCount);
 
 	return success;
 }
@@ -245,51 +308,10 @@ bool TypeParser::ParseTypesFromSourceCallback(void* ctxt,
 
 	if (success)
 	{
-		result->typeCount = resultCpp.types.size();
-		result->variableCount = resultCpp.variables.size();
-		result->functionCount = resultCpp.functions.size();
-		result->types = new BNParsedType[resultCpp.types.size()];
-		result->variables = new BNParsedType[resultCpp.variables.size()];
-		result->functions = new BNParsedType[resultCpp.functions.size()];
-
-		size_t n = 0;
-		for (auto& i : resultCpp.types)
-		{
-			result->types[n].name = i.name.ToAPIStruct();
-			result->types[n].type = BNNewTypeReference(i.type->GetObject());
-			result->types[n].isUser = i.isUser;
-			n++;
-		}
-
-		n = 0;
-		for (auto& i : resultCpp.variables)
-		{
-			result->variables[n].name = i.name.ToAPIStruct();
-			result->variables[n].type = BNNewTypeReference(i.type->GetObject());
-			result->variables[n].isUser = i.isUser;
-			n++;
-		}
-
-		n = 0;
-		for (auto& i : resultCpp.functions)
-		{
-			result->functions[n].name = i.name.ToAPIStruct();
-			result->functions[n].type = BNNewTypeReference(i.type->GetObject());
-			result->functions[n].isUser = i.isUser;
-			n++;
-		}
+		*result = resultCpp.ToAPIStruct();
 	}
 
-	*errorCount = errorsCpp.size();
-	*errors = new BNTypeParserError[errorsCpp.size()];
-	for (size_t i = 0; i < errorsCpp.size(); ++i)
-	{
-		(*errors)[i].severity = errorsCpp[i].severity;
-		(*errors)[i].message = BNAllocString(errorsCpp[i].message.c_str());
-		(*errors)[i].fileName = BNAllocString(errorsCpp[i].fileName.c_str());
-		(*errors)[i].line = errorsCpp[i].line;
-		(*errors)[i].column = errorsCpp[i].column;
-	}
+	AllocAPIStructList<TypeParserError>(errorsCpp, errors, errorCount);
 
 	return success;
 }
@@ -320,16 +342,7 @@ bool TypeParser::ParseTypeStringCallback(void* ctxt,
 		result->type = BNNewTypeReference(resultCpp.type->GetObject());
 	}
 
-	*errorCount = errorsCpp.size();
-	*errors = new BNTypeParserError[errorsCpp.size()];
-	for (size_t i = 0; i < errorsCpp.size(); ++i)
-	{
-		(*errors)[i].severity = errorsCpp[i].severity;
-		(*errors)[i].message = BNAllocString(errorsCpp[i].message.c_str());
-		(*errors)[i].fileName = BNAllocString(errorsCpp[i].fileName.c_str());
-		(*errors)[i].line = errorsCpp[i].line;
-		(*errors)[i].column = errorsCpp[i].column;
-	}
+	AllocAPIStructList<TypeParserError>(errorsCpp, errors, errorCount);
 
 	return success;
 }
@@ -343,24 +356,7 @@ void TypeParser::FreeStringCallback(void* ctxt, char* result)
 
 void TypeParser::FreeResultCallback(void* ctxt, BNTypeParserResult* result)
 {
-	for (size_t i = 0; i < result->typeCount; i++)
-	{
-		QualifiedName::FreeAPIStruct(&result->types[i].name);
-		BNFreeType(result->types[i].type);
-	}
-	for (size_t i = 0; i < result->variableCount; i++)
-	{
-		QualifiedName::FreeAPIStruct(&result->variables[i].name);
-		BNFreeType(result->variables[i].type);
-	}
-	for (size_t i = 0; i < result->functionCount; i++)
-	{
-		QualifiedName::FreeAPIStruct(&result->functions[i].name);
-		BNFreeType(result->functions[i].type);
-	}
-	delete[] result->types;
-	delete[] result->variables;
-	delete[] result->functions;
+	TypeParserResult::FreeAPIStruct(result);
 }
 
 
@@ -373,12 +369,7 @@ void TypeParser::FreeQualifiedNameAndTypeCallback(void* ctxt, BNQualifiedNameAnd
 
 void TypeParser::FreeErrorListCallback(void* ctxt, BNTypeParserError* errors, size_t errorCount)
 {
-	for (size_t i = 0; i < errorCount; i ++)
-	{
-		BNFreeString(errors[i].message);
-		BNFreeString(errors[i].fileName);
-	}
-	delete[] errors;
+	FreeAPIStructList<TypeParserError>(errors, errorCount);
 }
 
 
@@ -476,16 +467,8 @@ bool CoreTypeParser::PreprocessSource(const std::string& source, const std::stri
 	delete [] apiOptions;
 	delete [] apiIncludeDirs;
 
-	for (size_t j = 0; j < errorCount; j ++)
-	{
-		TypeParserError error;
-		error.severity =  apiErrors[j].severity,
-		error.message =  apiErrors[j].message,
-		error.fileName =  apiErrors[j].fileName,
-		error.line =  apiErrors[j].line,
-		error.column =  apiErrors[j].column,
-		errors.push_back(error);
-	}
+	auto parsedErrors = ParseAPIStructList<TypeParserError>(apiErrors, errorCount);
+	errors.insert(errors.end(), parsedErrors.begin(), parsedErrors.end());
 	BNFreeTypeParserErrors(apiErrors, errorCount);
 
 	if (!success)
@@ -529,16 +512,8 @@ bool CoreTypeParser::ParseTypesFromSource(const std::string& source, const std::
 	delete [] apiOptions;
 	delete [] apiIncludeDirs;
 
-	for (size_t j = 0; j < errorCount; j ++)
-	{
-		TypeParserError error;
-		error.severity =  apiErrors[j].severity,
-		error.message =  apiErrors[j].message,
-		error.fileName =  apiErrors[j].fileName,
-		error.line =  apiErrors[j].line,
-		error.column =  apiErrors[j].column,
-		errors.push_back(error);
-	}
+	auto parsedErrors = ParseAPIStructList<TypeParserError>(apiErrors, errorCount);
+	errors.insert(errors.end(), parsedErrors.begin(), parsedErrors.end());
 	BNFreeTypeParserErrors(apiErrors, errorCount);
 
 	if (!success)
@@ -547,35 +522,7 @@ bool CoreTypeParser::ParseTypesFromSource(const std::string& source, const std::
 		return false;
 	}
 
-	result.types.clear();
-	for (size_t j = 0; j < apiResult.typeCount; ++j)
-	{
-		result.types.push_back({
-			QualifiedName::FromAPIStruct(&apiResult.types[j].name),
-			new Type(BNNewTypeReference(apiResult.types[j].type)),
-			apiResult.types[j].isUser
-		});
-	}
-
-	result.variables.clear();
-	for (size_t j = 0; j < apiResult.variableCount; ++j)
-	{
-		result.variables.push_back({
-			QualifiedName::FromAPIStruct(&apiResult.variables[j].name),
-			new Type(BNNewTypeReference(apiResult.variables[j].type)),
-			apiResult.variables[j].isUser
-		});
-	}
-
-	result.functions.clear();
-	for (size_t j = 0; j < apiResult.functionCount; ++j)
-	{
-		result.functions.push_back({
-			QualifiedName::FromAPIStruct(&apiResult.functions[j].name),
-			new Type(BNNewTypeReference(apiResult.functions[j].type)),
-			apiResult.functions[j].isUser
-		});
-	}
+	result = TypeParserResult::FromAPIStruct(&apiResult);
 
 	BNFreeTypeParserResult(&apiResult);
 	return true;
@@ -596,16 +543,8 @@ bool CoreTypeParser::ParseTypeString(const std::string& source, Ref<Platform> pl
 		apiExistingTypes, &apiResult,
 		&apiErrors, &errorCount);
 
-	for (size_t j = 0; j < errorCount; j ++)
-	{
-		TypeParserError error;
-		error.severity =  apiErrors[j].severity,
-		error.message =  apiErrors[j].message,
-		error.fileName =  apiErrors[j].fileName,
-		error.line =  apiErrors[j].line,
-		error.column =  apiErrors[j].column,
-		errors.push_back(error);
-	}
+	auto parsedErrors = ParseAPIStructList<TypeParserError>(apiErrors, errorCount);
+	errors.insert(errors.end(), parsedErrors.begin(), parsedErrors.end());
 	BNFreeTypeParserErrors(apiErrors, errorCount);
 
 	if (!success)

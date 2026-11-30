@@ -19,6 +19,7 @@
 // IN THE SOFTWARE.
 
 #include "binaryninjaapi.h"
+#include "ffi.h"
 
 using namespace std;
 using namespace BinaryNinja;
@@ -801,20 +802,17 @@ bool Platform::ParseTypesFromSource(const string& source, const string& fileName
 		return false;
 	}
 
-	for (size_t i = 0; i < result.typeCount; i++)
+	for (const auto& parsed : ParseAPIStructList<ParsedType>(result.types, result.typeCount))
 	{
-		QualifiedName name = QualifiedName::FromAPIStruct(&result.types[i].name);
-		types[name] = new Type(BNNewTypeReference(result.types[i].type));
+		types[parsed.name] = parsed.type;
 	}
-	for (size_t i = 0; i < result.variableCount; i++)
+	for (const auto& parsed : ParseAPIStructList<ParsedType>(result.variables, result.variableCount))
 	{
-		QualifiedName name = QualifiedName::FromAPIStruct(&result.variables[i].name);
-		variables[name] = new Type(BNNewTypeReference(result.variables[i].type));
+		variables[parsed.name] = parsed.type;
 	}
-	for (size_t i = 0; i < result.functionCount; i++)
+	for (const auto& parsed : ParseAPIStructList<ParsedType>(result.functions, result.functionCount))
 	{
-		QualifiedName name = QualifiedName::FromAPIStruct(&result.functions[i].name);
-		functions[name] = new Type(BNNewTypeReference(result.functions[i].type));
+		functions[parsed.name] = parsed.type;
 	}
 	BNFreeTypeParserResult(&result);
 	return true;
@@ -847,20 +845,17 @@ bool Platform::ParseTypesFromSourceFile(const string& fileName, map<QualifiedNam
 		return false;
 	}
 
-	for (size_t i = 0; i < result.typeCount; i++)
+	for (const auto& parsed : ParseAPIStructList<ParsedType>(result.types, result.typeCount))
 	{
-		QualifiedName name = QualifiedName::FromAPIStruct(&result.types[i].name);
-		types[name] = new Type(BNNewTypeReference(result.types[i].type));
+		types[parsed.name] = parsed.type;
 	}
-	for (size_t i = 0; i < result.variableCount; i++)
+	for (const auto& parsed : ParseAPIStructList<ParsedType>(result.variables, result.variableCount))
 	{
-		QualifiedName name = QualifiedName::FromAPIStruct(&result.variables[i].name);
-		variables[name] = new Type(BNNewTypeReference(result.variables[i].type));
+		variables[parsed.name] = parsed.type;
 	}
-	for (size_t i = 0; i < result.functionCount; i++)
+	for (const auto& parsed : ParseAPIStructList<ParsedType>(result.functions, result.functionCount))
 	{
-		QualifiedName name = QualifiedName::FromAPIStruct(&result.functions[i].name);
-		functions[name] = new Type(BNNewTypeReference(result.functions[i].type));
+		functions[parsed.name] = parsed.type;
 	}
 	BNFreeTypeParserResult(&result);
 	return true;

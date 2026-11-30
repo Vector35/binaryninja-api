@@ -22,7 +22,7 @@ import os
 import ctypes
 import traceback
 import warnings
-from typing import List, Dict, Optional, Tuple, Any
+from typing import List, Dict, Optional, Tuple, Any, overload
 
 # Binary Ninja components
 import binaryninja
@@ -675,48 +675,73 @@ class Platform(metaclass=_PlatformMetaClass):
 	def get_auto_platform_type_id_source(self):
 		return core.BNGetAutoPlatformTypeIdSource(self.handle)
 
+	@overload
 	def parse_types_from_source(
-	    self, source, filename=None, include_dirs: Optional[List[str]] = None, auto_type_source=None
-	):
-		"""
-		``parse_types_from_source`` parses the source string and any needed headers searching for them in
-		the optional list of directories provided in ``include_dirs``. Note that this API does not allow
-		the source to rely on existing types that only exist in a specific view. Use :py:meth:`BinaryView.parse_type_string` instead.
+		self, source: str, settings: Optional['typeparser.TypeParserSettings'] = None,
+	) -> 'typeparser.BasicTypeParserResult':
+		...
 
-		:param str source: source string to be parsed
-		:param str filename: optional source filename
-		:param include_dirs: optional list of string filename include directories
-		:type include_dirs: list(str)
-		:param str auto_type_source: optional source of types if used for automatically generated types
-		:return: :py:class:`BasicTypeParserResult` (a SyntaxError is thrown on parse error)
-		:rtype: BasicTypeParserResult
+	@overload
+	def parse_types_from_source(
+		self, source: str, filename: Optional[str] = None,
+		include_dirs: Optional[List[str]] = None, auto_type_source: Optional[str] = None,
+	) -> 'typeparser.BasicTypeParserResult':
+		...
+
+	def parse_types_from_source(
+		self, source: str, *args, **kwargs,
+	) -> 'typeparser.BasicTypeParserResult':
+		"""
+		Parse source and included headers using this platform's registered types.
+		For declarations that reference types defined in a view, use
+		:py:meth:`~binaryninja.binaryview.BinaryView.parse_types_from_string`.
+
+		:param source: Source code to parse
+		:param settings: Optional :py:class:`~binaryninja.typeparser.TypeParserSettings`. This platform
+			and its registered types take precedence.
+		:return: Parsed types, variables, and functions
+		:raises SyntaxError: If parsing fails
 		:Example:
 
-			>>> platform.parse_types_from_source('int foo;\\nint bar(int x);\\nstruct bas{int x,y;};\\n')
-			({types: {'bas': <type: struct bas>}, variables: {'foo': <type: int32_t>}, functions:{'bar':
-			<type: int32_t(int32_t x)>}}, '')
-			>>>
+			>>> settings = TypeParserSettings(file_name="example.c", options=["-DWORD=int"])
+			>>> result = platform.parse_types_from_source("WORD foo;", settings)
+			>>> result.variables["foo"]
+			<type: int32_t>
 		"""
 
-		if filename is None:
-			filename = "input"
 		if not isinstance(source, str):
 			raise AttributeError("Source must be a string")
-		if include_dirs is None:
-			include_dirs = []
-		dir_buf = (ctypes.c_char_p * len(include_dirs))()
-		for i in range(0, len(include_dirs)):
-			dir_buf[i] = include_dirs[i].encode('charmap')
+		if len(args) > 0 and isinstance(args[0], typeparser.TypeParserSettings):
+			settings = args[0]
+			if len(args) != 1 or len(kwargs) != 0:
+				raise TypeError("Invalid arguments passed to parse_types_from_source(source, settings)")
+		elif kwargs.get('settings') is not None:
+			settings = kwargs['settings']
+			if not isinstance(settings, typeparser.TypeParserSettings) or len(args) != 0 or len(kwargs) != 1:
+				raise TypeError("Invalid arguments passed to parse_types_from_source(source, settings)")
+		else:
+			# Legacy style call
+			filename = args[0] if len(args) > 0 else kwargs.get('filename', None)
+			include_dirs = args[1] if len(args) > 1 else kwargs.get('include_dirs', None)
+			auto_type_source = args[2] if len(args) > 2 else kwargs.get('auto_type_source', None)
+
+			settings = typeparser.TypeParserSettings(
+				self,
+				filename if filename is not None else "input",
+				include_dirs=include_dirs,
+				auto_type_source=auto_type_source or "",
+			)
 		parse = core.BNTypeParserResult()
-		errors = ctypes.c_char_p()
+		errors = ctypes.POINTER(core.BNTypeParserError)()
+		error_count = ctypes.c_ulonglong()
 		result = core.BNParseTypesFromSource(
-		    self.handle, source, filename, parse, errors, dir_buf, len(include_dirs), auto_type_source
+		    self.handle, source, settings._to_core_struct(), parse, errors, error_count
 		)
 		try:
-			assert errors.value is not None, "core.BNParseTypesFromSource returned errors set to None"
-			error_str = errors.value.decode("utf-8")
 			if not result:
-				raise SyntaxError(error_str)
+				raise SyntaxError(typeparser.TypeParser.format_parse_errors([
+					typeparser.TypeParserError._from_core_struct(errors[i]) for i in range(error_count.value)
+				]))
 			type_dict: Dict[types.QualifiedName, types.Type] = {}
 			variables: Dict[types.QualifiedName, types.Type] = {}
 			functions: Dict[types.QualifiedName, types.Type] = {}
@@ -731,48 +756,70 @@ class Platform(metaclass=_PlatformMetaClass):
 				functions[name] = types.Type.create(core.BNNewTypeReference(parse.functions[i].type), platform=self)
 			return typeparser.BasicTypeParserResult(type_dict, variables, functions)
 		finally:
-			core.free_string(errors)
+			core.BNFreeTypeParserErrors(errors, error_count.value)
 			core.BNFreeTypeParserResult(parse)
 
-	def parse_types_from_source_file(self, filename, include_dirs: Optional[List[str]] = None, auto_type_source=None):
-		"""
-		``parse_types_from_source_file`` parses the source file ``filename`` and any needed headers searching for them in
-		the optional list of directories provided in ``include_dirs``. Note that this API does not allow
-		the source to rely on existing types that only exist in a specific view. Use :py:meth:`BinaryView.parse_type_string` instead.
+	@overload
+	def parse_types_from_source_file(
+		self, filename: str, settings: Optional['typeparser.TypeParserSettings'] = None,
+	) -> 'typeparser.BasicTypeParserResult':
+		...
 
-		:param str filename: filename of file to be parsed
-		:param include_dirs: optional list of string filename include directories
-		:type include_dirs: list(str)
-		:param str auto_type_source: optional source of types if used for automatically generated types
-		:return: :py:class:`BasicTypeParserResult` (a SyntaxError is thrown on parse error)
-		:rtype: BasicTypeParserResult
+	@overload
+	def parse_types_from_source_file(
+		self, filename: str, include_dirs: Optional[List[str]] = None, auto_type_source: Optional[str] = None,
+	) -> 'typeparser.BasicTypeParserResult':
+		...
+
+	def parse_types_from_source_file(
+		self, filename: str, *args, **kwargs,
+	) -> 'typeparser.BasicTypeParserResult':
+		"""
+		Read and parse a source file using this platform's registered types.
+
+		:param filename: Path to the source file. Overrides ``settings.file_name`` for this call.
+		:param settings: Optional :py:class:`~binaryninja.typeparser.TypeParserSettings`.
+			This platform and its registered types take precedence.
+		:return: Parsed types, variables, and functions
+		:raises AttributeError: If the file does not exist or is not readable
+		:raises SyntaxError: If parsing fails
 		:Example:
 
-			>>> file = "/Users/binja/tmp.c"
-			>>> open(file).read()
-			'int foo;\\nint bar(int x);\\nstruct bas{int x,y;};\\n'
-			>>> platform.parse_types_from_source_file(file)
-			({types: {'bas': <type: struct bas>}, variables: {'foo': <type: int32_t>}, functions:
-			{'bar': <type: int32_t(int32_t x)>}}, '')
-			>>>
+			>>> result = platform.parse_types_from_source_file("example.c")
+			>>> settings = TypeParserSettings(include_dirs=["include"])
+			>>> result = platform.parse_types_from_source_file("example.c", settings)
 		"""
-		if not (isinstance(filename, str) and os.path.isfile(filename) and os.access(filename, os.R_OK)):
+		if not isinstance(filename, str):
+			raise TypeError("filename must be a string")
+		if len(args) > 0 and isinstance(args[0], typeparser.TypeParserSettings):
+			settings = args[0]
+			if len(args) != 1 or len(kwargs) != 0:
+				raise TypeError("Invalid arguments passed to parse_types_from_source_file(filename, settings)")
+		elif kwargs.get('settings') is not None:
+			settings = kwargs['settings']
+			if not isinstance(settings, typeparser.TypeParserSettings) or len(args) != 0 or len(kwargs) != 1:
+				raise TypeError("Invalid arguments passed to parse_types_from_source_file(filename, settings)")
+		else:
+			# Legacy style call
+			include_dirs = args[0] if len(args) > 0 else kwargs.get('include_dirs', None)
+			auto_type_source = args[1] if len(args) > 1 else kwargs.get('auto_type_source', None)
+
+			settings = typeparser.TypeParserSettings(
+				self, include_dirs=include_dirs, auto_type_source=auto_type_source or "",
+			)
+		if not (os.path.isfile(filename) and os.access(filename, os.R_OK)):
 			raise AttributeError("File {} doesn't exist or isn't readable".format(filename))
-		if include_dirs is None:
-			include_dirs = []
-		dir_buf = (ctypes.c_char_p * len(include_dirs))()
-		for i in range(0, len(include_dirs)):
-			dir_buf[i] = include_dirs[i].encode('charmap')
 		parse = core.BNTypeParserResult()
-		errors = ctypes.c_char_p()
+		errors = ctypes.POINTER(core.BNTypeParserError)()
+		error_count = ctypes.c_ulonglong()
 		result = core.BNParseTypesFromSourceFile(
-		    self.handle, filename, parse, errors, dir_buf, len(include_dirs), auto_type_source
+		    self.handle, filename, settings._to_core_struct(), parse, errors, error_count
 		)
 		try:
-			assert errors.value is not None, "core.BNParseTypesFromSourceFile returned errors set to None"
-			error_str = errors.value.decode("utf-8")
 			if not result:
-				raise SyntaxError(error_str)
+				raise SyntaxError(typeparser.TypeParser.format_parse_errors([
+					typeparser.TypeParserError._from_core_struct(errors[i]) for i in range(error_count.value)
+				]))
 			type_dict = {}
 			variables = {}
 			functions = {}
@@ -787,7 +834,7 @@ class Platform(metaclass=_PlatformMetaClass):
 				functions[name] = types.Type.create(core.BNNewTypeReference(parse.functions[i].type), platform=self)
 			return typeparser.BasicTypeParserResult(type_dict, variables, functions)
 		finally:
-			core.free_string(errors)
+			core.BNFreeTypeParserErrors(errors, error_count.value)
 			core.BNFreeTypeParserResult(parse)
 
 	@property

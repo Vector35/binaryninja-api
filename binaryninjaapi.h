@@ -2024,8 +2024,25 @@ namespace BinaryNinja {
 	std::string EscapeString(const std::string& s);
 	std::string UnescapeString(const std::string& s);
 
+	/*! Preprocess a block of source using the native parser platform.
+		\param source Source code to preprocess
+		\param fileName Name of the source file (does not need to exist on disk)
+		\param output Reference into which preprocessed source will be written
+		\param errors Reference into which formatted diagnostics will be written
+		\param includeDirs Directories to search for headers
+		\return True if preprocessing was successful
+	 */
 	bool PreprocessSource(const std::string& source, const std::string& fileName, std::string& output,
 	    std::string& errors, const std::vector<std::string>& includeDirs = std::vector<std::string>());
+	/*! Preprocess a block of source using parser settings.
+		\param source Source code to preprocess
+		\param settings Platform, type context, filename, and parser options
+		\param output Reference into which preprocessed source will be written
+		\param errors Reference into which diagnostics, including warnings, will be written
+		\return True if preprocessing was successful
+	 */
+	bool PreprocessSource(const std::string& source, const TypeParserSettings& settings,
+		std::string& output, std::vector<struct TypeParserError>& errors);
 
 	void DisablePlugins();
 	bool IsPluginsEnabled();
@@ -7627,6 +7644,15 @@ namespace BinaryNinja {
 		*/
 		bool ParseTypeString(const std::string& text, QualifiedNameAndType& result, std::string& errors,
 		    const std::set<QualifiedName>& typesAllowRedefinition = {}, bool importDependencies = true);
+		/*! Parse a single type and name using this view's platform and type context.
+			\param text Source code containing the declaration
+			\param settings Parser options. The view supplies the platform and existing types.
+			\param result Reference into which the type and name will be written
+			\param errors Reference into which diagnostics, including warnings, will be written
+			\return True if parsing and dependency resolution were successful
+		 */
+		bool ParseTypeString(const std::string& text, const TypeParserSettings& settings,
+			QualifiedNameAndType& result, std::vector<TypeParserError>& errors);
 
 		/*! Parse an entire block of source into types, variables, and functions
 
@@ -7646,6 +7672,8 @@ namespace BinaryNinja {
 		/*! Parse an entire block of source into a structure containing types, variables, and functions
 
 			\param[in] text Source code to parse
+			\param[in] options String arguments to pass to the parser
+			\param[in] includeDirs Directories to search for headers
 			\param[out] result Reference to a TypeParserResult structure into which types, variables, and functions will be written
 			\param[out] errors Reference to a list into which any parse errors will be written
 			\param[in] typesAllowRedefinition Unused.
@@ -7654,6 +7682,15 @@ namespace BinaryNinja {
 		*/
 		bool ParseTypesFromSource(const std::string& text, const std::vector<std::string>& options, const std::vector<std::string>& includeDirs, TypeParserResult& result,
 		    std::string& errors, const std::set<QualifiedName>& typesAllowRedefinition = {}, bool importDependencies = true);
+		/*! Parse source into types, variables, and functions using this view's context.
+			\param text Source code to parse
+			\param settings Parser options. The view supplies the platform and existing types.
+			\param result Reference into which parsed declarations will be written
+			\param errors Reference into which diagnostics, including warnings, will be written
+			\return True if parsing and dependency resolution were successful
+		 */
+		bool ParseTypesFromSource(const std::string& text, const TypeParserSettings& settings,
+			TypeParserResult& result, std::vector<TypeParserError>& errors);
 
 		/*! Type Container for all types (user and auto) in the BinaryView. Any auto types
 			modified through the Type Container will be converted into user types.
@@ -19986,6 +20023,15 @@ namespace BinaryNinja {
 		    std::map<QualifiedName, Ref<Type>>& functions, std::string& errors,
 		    const std::vector<std::string>& includeDirs = std::vector<std::string>(),
 		    const std::string& autoTypeSource = "");
+		/*! Parse source using this platform and its registered types.
+			\param source Source code to parse
+			\param settings Parser options. This platform and its registered types take precedence.
+			\param result Reference into which parsed types, variables, and functions will be written
+			\param errors Reference into which diagnostics, including warnings, will be written
+			\return True if parsing was successful
+		 */
+		bool ParseTypesFromSource(const std::string& source, const TypeParserSettings& settings,
+			TypeParserResult& result, std::vector<TypeParserError>& errors);
 
 		/*! Parses the source string and any needed headers searching for them in
 			the optional list of directories provided in <code>includeDirs</code>.
@@ -20000,12 +20046,20 @@ namespace BinaryNinja {
 			\param includeDirs optional list of directories to include for header searches
 			\param autoTypeSource optional source of types if used for automatically generated types
 			\return true on success, false otherwise
-			\return
 		*/
 		bool ParseTypesFromSourceFile(const std::string& fileName, std::map<QualifiedName, Ref<Type>>& types,
 		    std::map<QualifiedName, Ref<Type>>& variables, std::map<QualifiedName, Ref<Type>>& functions,
 		    std::string& errors, const std::vector<std::string>& includeDirs = std::vector<std::string>(),
 		    const std::string& autoTypeSource = "");
+		/*! Read and parse a file using this platform and its registered types.
+			\param fileName Path to read and use for diagnostics, overriding the settings filename
+			\param settings Parser options. This platform and its registered types take precedence.
+			\param result Reference into which parsed types, variables, and functions will be written
+			\param errors Reference into which diagnostics, including warnings, will be written
+			\return True if reading and parsing were successful
+		 */
+		bool ParseTypesFromSourceFile(const std::string& fileName, const TypeParserSettings& settings,
+			TypeParserResult& result, std::vector<TypeParserError>& errors);
 	};
 
 
@@ -22969,8 +23023,22 @@ namespace BinaryNinja {
 			QualifiedNameAndType& result,
 			std::vector<TypeParserError>& errors
 		);
+		/*! Parse a single type and name using this container's platform and types.
+			\param source Source code containing the declaration
+			\param settings Parser options. The container supplies the platform and existing types.
+			\param result Reference into which the type and name will be written
+			\param errors Reference into which diagnostics, including warnings, will be written
+			\return True if parsing and dependency resolution were successful
+		 */
+		bool ParseTypeString(const std::string& source, const TypeParserSettings& settings,
+			QualifiedNameAndType& result, std::vector<TypeParserError>& errors);
 
 		/*!
+			Parse a single type and name using this container's platform and types.
+			\param source Source code containing the declaration
+			\param result Reference into which the type and name will be written
+			\param errors Reference into which parse diagnostics will be written
+			\return True if parsing was successful
 			\deprecated Use \c ParseTypeString with the extra \c importDependencies param
 		 */
 		BN_DEPRECATED("Use ParseTypeString overload with the extra importDependencies param")
@@ -23003,8 +23071,26 @@ namespace BinaryNinja {
 			TypeParserResult& result,
 			std::vector<TypeParserError>& errors
 		);
+		/*! Parse source into types, variables, and functions using this container's context.
+			\param text Source code to parse
+			\param settings Parser options. The container supplies the platform and existing types.
+			\param result Reference into which parsed declarations will be written
+			\param errors Reference into which diagnostics, including warnings, will be written
+			\return True if parsing and dependency resolution were successful
+		 */
+		bool ParseTypesFromSource(const std::string& text, const TypeParserSettings& settings,
+			TypeParserResult& result, std::vector<TypeParserError>& errors);
 
 		/*!
+			Parse source into types, variables, and functions using this container's context.
+			\param text Source code to parse
+			\param fileName Name of the source file (does not need to exist on disk)
+			\param options String arguments to pass to the parser
+			\param includeDirs Directories to search for headers
+			\param autoTypeSource Source identifier for automatically generated types
+			\param result Reference into which parsed declarations will be written
+			\param errors Reference into which parse diagnostics will be written
+			\return True if parsing was successful
 			\deprecated Use \c ParseTypesFromSource with the extra \c importDependencies param
 		 */
 		BN_DEPRECATED("Use ParseTypesFromSource overload with the extra importDependencies param")

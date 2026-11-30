@@ -3667,22 +3667,31 @@ EnumerationBuilder& EnumerationBuilder::ReplaceMember(size_t idx, const string& 
 bool BinaryNinja::PreprocessSource(
     const string& source, const string& fileName, string& output, string& errors, const vector<string>& includeDirs)
 {
+	TypeParserSettings settings;
+	settings.fileName = fileName;
+	settings.includeDirs = includeDirs;
+	vector<TypeParserError> parserErrors;
+	bool success = PreprocessSource(source, settings, output, parserErrors);
+	errors = TypeParser::FormatParseErrors(parserErrors);
+	return success;
+}
+
+
+bool BinaryNinja::PreprocessSource(const string& source, const TypeParserSettings& settings,
+	string& output, vector<TypeParserError>& errors)
+{
 	char* outStr;
-	char* errorStr;
-	const char** includeDirList = new const char*[includeDirs.size()];
-
-	for (size_t i = 0; i < includeDirs.size(); i++)
-		includeDirList[i] = includeDirs[i].c_str();
-
-	bool result =
-	    BNPreprocessSource(source.c_str(), fileName.c_str(), &outStr, &errorStr, includeDirList, includeDirs.size());
+	BNTypeParserError* apiErrors;
+	size_t errorCount;
+	auto apiSettings = settings.ToAPIStruct();
+	bool result = BNPreprocessSource(nullptr, source.c_str(), &apiSettings, &outStr, &apiErrors, &errorCount);
+	TypeParserSettings::FreeAPIStruct(&apiSettings);
 
 	output = outStr;
-	errors = errorStr;
+	errors = ParseAPIStructList<TypeParserError>(apiErrors, errorCount);
 
 	BNFreeString(outStr);
-	BNFreeString(errorStr);
-	delete[] includeDirList;
+	BNFreeTypeParserErrors(apiErrors, errorCount);
 	return result;
 }
 

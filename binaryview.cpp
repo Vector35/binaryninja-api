@@ -4330,20 +4330,42 @@ bool BinaryView::ParsePossibleValueSet(
 bool BinaryView::ParseTypeString(const string& text, QualifiedNameAndType& result, string& errors,
     const std::set<QualifiedName>&, bool importDependencies)
 {
-	BNQualifiedNameAndType nt;
-	char* errorStr;
+	auto platform = GetDefaultPlatform();
+	if (!platform)
+	{
+		errors = "No Platform specified. Please pick a platform before trying to parse types.";
+		return false;
+	}
+	TypeParserSettings settings(platform);
+	settings.fileName = "string.hpp";
+	settings.importDependencies = importDependencies;
+	vector<TypeParserError> parserErrors;
+	bool success = ParseTypeString(text, settings, result, parserErrors);
+	errors = TypeParser::FormatParseErrors(parserErrors);
+	return success;
+}
 
-	bool ok = BNParseTypeString(m_object, text.c_str(), &nt, &errorStr, importDependencies);
+
+bool BinaryView::ParseTypeString(const string& text, const TypeParserSettings& settings,
+	QualifiedNameAndType& result, vector<TypeParserError>& errors)
+{
+	BNQualifiedNameAndType nt;
+	BNTypeParserError* apiErrors;
+	size_t errorCount;
+
+	auto apiSettings = settings.ToAPIStruct();
+	bool ok = BNParseTypeString(
+		m_object, text.c_str(), &apiSettings, &nt, &apiErrors, &errorCount);
+	TypeParserSettings::FreeAPIStruct(&apiSettings);
+	errors = ParseAPIStructList<TypeParserError>(apiErrors, errorCount);
+	BNFreeTypeParserErrors(apiErrors, errorCount);
 	if (!ok)
 	{
-		errors = errorStr;
-		BNFreeString(errorStr);
 		return false;
 	}
 
 	result.name = QualifiedName::FromAPIStruct(&nt.name);
 	result.type = new Type(BNNewTypeReference(nt.type));
-	errors = "";
 	BNFreeQualifiedNameAndType(&nt);
 	return true;
 }
@@ -4353,39 +4375,39 @@ bool BinaryView::ParseTypeString(const string& source, map<QualifiedName, Ref<Ty
     map<QualifiedName, Ref<Type>>& variables, map<QualifiedName, Ref<Type>>& functions, string& errors,
     const std::set<QualifiedName>&, bool importDependencies)
 {
-	BNTypeParserResult result;
-	char* errorStr = nullptr;
-
 	types.clear();
 	variables.clear();
 	functions.clear();
 
-	vector<const char*> options;
-	vector<const char*> includeDirs;
-
-	bool ok = BNParseTypesString(m_object, source.c_str(), options.data(), options.size(),
-		includeDirs.data(), includeDirs.size(), &result, &errorStr, importDependencies);
-	if (errorStr)
+	auto platform = GetDefaultPlatform();
+	if (!platform)
 	{
-		errors = errorStr;
-		BNFreeString(errorStr);
-	}
-	if (!ok)
+		errors = "No Platform specified. Please pick a platform before trying to parse types.";
 		return false;
-
-	for (const auto& parsed : ParseAPIStructList<ParsedType>(result.types, result.typeCount))
-	{
-		types[parsed.name] = parsed.type;
 	}
-	for (const auto& parsed : ParseAPIStructList<ParsedType>(result.variables, result.variableCount))
+	TypeParserSettings settings(platform);
+	settings.fileName = "sources.hpp";
+	settings.importDependencies = importDependencies;
+	TypeParserResult result;
+	vector<TypeParserError> parserErrors;
+	bool success = ParseTypesFromSource(source, settings, result, parserErrors);
+	errors = TypeParser::FormatParseErrors(parserErrors);
+	if (!success)
 	{
-		variables[parsed.name] = parsed.type;
+		return false;
 	}
-	for (const auto& parsed : ParseAPIStructList<ParsedType>(result.functions, result.functionCount))
+	for (const auto& type : result.types)
 	{
-		functions[parsed.name] = parsed.type;
+		types[type.name] = type.type;
 	}
-	BNFreeTypeParserResult(&result);
+	for (const auto& variable : result.variables)
+	{
+		variables[variable.name] = variable.type;
+	}
+	for (const auto& function : result.functions)
+	{
+		functions[function.name] = function.type;
+	}
 	return true;
 }
 
@@ -4393,33 +4415,40 @@ bool BinaryView::ParseTypeString(const string& source, map<QualifiedName, Ref<Ty
 bool BinaryView::ParseTypesFromSource(const string& source, const vector<string>& options, const vector<string>& includeDirs,
 	TypeParserResult& result, string& errors, const std::set<QualifiedName>&, bool importDependencies)
 {
-	vector<const char*> coreOptions;
-	coreOptions.reserve(options.size());
-	for (auto& option : options)
-		coreOptions.push_back(option.c_str());
-
-	vector<const char*> coreIncludeDirs;
-	coreIncludeDirs.reserve(includeDirs.size());
-	for (auto& includeDir : includeDirs)
-		coreIncludeDirs.push_back(includeDir.c_str());
-
-	BNTypeParserResult apiResult;
-	char* errorStr = nullptr;
-
-	bool ok = BNParseTypesString(m_object, source.c_str(), coreOptions.data(), coreOptions.size(),
-		coreIncludeDirs.data(), coreIncludeDirs.size(), &apiResult, &errorStr, importDependencies);
-	if (errorStr)
+	auto platform = GetDefaultPlatform();
+	if (!platform)
 	{
-		errors = errorStr;
-		BNFreeString(errorStr);
-	}
-	if (!ok)
+		errors = "No Platform specified. Please pick a platform before trying to parse types.";
 		return false;
+	}
+	vector<TypeParserError> parserErrors;
+	TypeParserSettings settings(platform);
+	settings.fileName = "sources.hpp";
+	settings.options = options;
+	settings.includeDirs = includeDirs;
+	settings.importDependencies = importDependencies;
+	bool success = ParseTypesFromSource(source, settings, result, parserErrors);
+	errors = TypeParser::FormatParseErrors(parserErrors);
+	return success;
+}
 
+
+bool BinaryView::ParseTypesFromSource(const string& source, const TypeParserSettings& settings,
+	TypeParserResult& result, vector<TypeParserError>& errors)
+{
+	BNTypeParserResult apiResult {};
+	BNTypeParserError* apiErrors;
+	size_t errorCount;
+
+	auto apiSettings = settings.ToAPIStruct();
+	bool ok = BNParseTypesString(m_object, source.c_str(), &apiSettings,
+		&apiResult, &apiErrors, &errorCount);
+	TypeParserSettings::FreeAPIStruct(&apiSettings);
+	errors = ParseAPIStructList<TypeParserError>(apiErrors, errorCount);
+	BNFreeTypeParserErrors(apiErrors, errorCount);
 	result = TypeParserResult::FromAPIStruct(&apiResult);
-
 	BNFreeTypeParserResult(&apiResult);
-	return true;
+	return ok;
 }
 
 

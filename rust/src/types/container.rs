@@ -12,13 +12,14 @@ use crate::platform::Platform;
 use crate::progress::{NoProgressCallback, ProgressCallback};
 use crate::rc::{Array, Ref};
 use crate::string::{raw_to_string, BnString, IntoCStr};
-use crate::types::{QualifiedName, QualifiedNameAndType, Type, TypeParserError, TypeParserResult};
+use crate::types::{QualifiedName, QualifiedNameAndType, Type, TypeParserError, TypeParserResult, TypeParserSettings};
 use binaryninjacore_sys::*;
 use std::collections::HashMap;
-use std::ffi::{c_char, c_void};
+use std::ffi::c_void;
 use std::fmt::{Debug, Formatter};
 use std::mem::ManuallyDrop;
 use std::ptr::NonNull;
+use std::path::PathBuf;
 
 pub type TypeContainerType = BNTypeContainerType;
 
@@ -295,20 +296,29 @@ impl TypeContainer {
         source: &str,
         import_dependencies: bool,
     ) -> Result<QualifiedNameAndType, Array<TypeParserError>> {
+        let mut settings = TypeParserSettings::default();
+        settings.file_name = "string.hpp".into();
+        settings.import_dependencies = import_dependencies;
+        self.parse_type_string_with_settings(source, &settings)
+    }
+
+    pub fn parse_type_string_with_settings(
+        &self, source: &str, settings: &TypeParserSettings,
+    ) -> Result<QualifiedNameAndType, Array<TypeParserError>> {
         let source = source.to_cstr();
         let mut result = BNQualifiedNameAndType::default();
         let mut errors = std::ptr::null_mut();
         let mut error_count = 0;
-        let success = unsafe {
+        let success = settings.with_api_object(|settings| unsafe {
             BNTypeContainerParseTypeString(
                 self.handle.as_ptr(),
                 source.as_ptr(),
-                import_dependencies,
+                settings,
                 &mut result,
                 &mut errors,
                 &mut error_count,
             )
-        };
+        });
         assert!(!errors.is_null());
         let errors = unsafe { Array::new(errors, error_count, ()) };
         if success {
@@ -341,36 +351,32 @@ impl TypeContainer {
         O: IntoIterator<Item = String>,
         I: IntoIterator<Item = String>,
     {
+        let mut settings = TypeParserSettings::default();
+        settings.file_name = filename.into();
+        settings.options = options.into_iter().collect();
+        settings.include_dirs = include_directories.into_iter().map(PathBuf::from).collect();
+        settings.auto_type_source = auto_type_source.into();
+        settings.import_dependencies = import_dependencies;
+        self.parse_types_from_source_with_settings(source, &settings)
+    }
+
+    pub fn parse_types_from_source_with_settings(
+        &self, source: &str, settings: &TypeParserSettings,
+    ) -> Result<TypeParserResult, Array<TypeParserError>> {
         let source = source.to_cstr();
-        let filename = filename.to_cstr();
-        let options: Vec<_> = options.into_iter().map(|o| o.to_cstr()).collect();
-        let options_raw: Vec<*const c_char> = options.iter().map(|o| o.as_ptr()).collect();
-        let include_directories: Vec<_> = include_directories
-            .into_iter()
-            .map(|d| d.to_cstr())
-            .collect();
-        let include_directories_raw: Vec<*const c_char> =
-            include_directories.iter().map(|d| d.as_ptr()).collect();
-        let auto_type_source = auto_type_source.to_cstr();
         let mut raw_result = BNTypeParserResult::default();
         let mut errors = std::ptr::null_mut();
         let mut error_count = 0;
-        let success = unsafe {
+        let success = settings.with_api_object(|settings| unsafe {
             BNTypeContainerParseTypesFromSource(
                 self.handle.as_ptr(),
                 source.as_ptr(),
-                filename.as_ptr(),
-                options_raw.as_ptr(),
-                options_raw.len(),
-                include_directories_raw.as_ptr(),
-                include_directories_raw.len(),
-                auto_type_source.as_ptr(),
-                import_dependencies,
+                settings,
                 &mut raw_result,
                 &mut errors,
                 &mut error_count,
             )
-        };
+        });
         assert!(!errors.is_null());
         let errors = unsafe { Array::new(errors, error_count, ()) };
         let result = success.then(|| TypeParserResult::from_raw(&raw_result));

@@ -20,14 +20,15 @@ use crate::{
     rc::*,
     string::*,
     types::{
-        QualifiedName, QualifiedNameAndType, Type, TypeContainer, TypeLibrary, TypeParserError,
-        TypeParserErrorSeverity, TypeParserResult,
+        format_parse_errors, QualifiedName, QualifiedNameAndType, Type, TypeContainer, TypeLibrary, TypeParserError,
+        TypeParserErrorSeverity, TypeParserResult, TypeParserSettings,
     },
 };
 use binaryninjacore_sys::*;
 use std::fmt::Debug;
 use std::ptr::NonNull;
-use std::{borrow::Borrow, ffi, ptr};
+use std::path::PathBuf;
+use std::{borrow::Borrow, ptr};
 
 /// A platform describes the target [`CoreArchitecture`] and platform-specific information such as
 /// the calling conventions and generic types (think `HRESULT` on Windows).
@@ -38,6 +39,17 @@ pub struct Platform {
 
 unsafe impl Send for Platform {}
 unsafe impl Sync for Platform {}
+
+// Legacy platform methods return one error containing the full diagnostic report.
+fn legacy_parse_error(errors: Array<TypeParserError>, file_name: &str) -> TypeParserError {
+    TypeParserError::new(
+        TypeParserErrorSeverity::FatalSeverity,
+        format_parse_errors(&errors),
+        file_name.into(),
+        0,
+        0,
+    )
+}
 
 macro_rules! cc_func {
     ($get_name:ident, $get_api:ident, $set_name:ident, $set_api:ident) => {
@@ -323,37 +335,42 @@ impl Platform {
         file_name: &str,
         include_dirs: &[BnString],
     ) -> Result<BnString, TypeParserError> {
+        let mut settings = TypeParserSettings::new(self);
+        settings.file_name = file_name.into();
+        settings.include_dirs = include_dirs
+            .iter()
+            .map(|d| PathBuf::from(d.to_string_lossy().into_owned()))
+            .collect();
+        self.preprocess_source_with_settings(source, &settings)
+            .map_err(|errors| legacy_parse_error(errors, file_name))
+    }
+
+    pub fn preprocess_source_with_settings(
+        &self, source: &str, settings: &TypeParserSettings,
+    ) -> Result<BnString, Array<TypeParserError>> {
         let source_cstr = BnString::new(source);
-        let file_name_cstr = BnString::new(file_name);
 
         let mut result = ptr::null_mut();
-        let mut error_string = ptr::null_mut();
-        let success = unsafe {
+        let mut errors = ptr::null_mut();
+        let mut error_count = 0;
+        let success = settings.with_api_object(|settings| unsafe {
             BNPreprocessSource(
+                self.handle,
                 source_cstr.as_ptr(),
-                file_name_cstr.as_ptr(),
+                settings,
                 &mut result,
-                &mut error_string,
-                include_dirs.as_ptr() as *mut *const ffi::c_char,
-                include_dirs.len(),
+                &mut errors,
+                &mut error_count,
             )
-        };
+        });
 
-        // Core allocates the output and the error text whether or not preprocessing succeeds.
         assert!(!result.is_null());
-        assert!(!error_string.is_null());
         let result = unsafe { BnString::from_raw(result) };
-        let error_string = unsafe { BnString::into_string(error_string) };
+        let errors = unsafe { Array::new(errors, error_count, ()) };
         if success {
             Ok(result)
         } else {
-            Err(TypeParserError::new(
-                TypeParserErrorSeverity::FatalSeverity,
-                error_string,
-                file_name.to_string(),
-                0,
-                0,
-            ))
+            Err(errors)
         }
     }
 
@@ -365,39 +382,40 @@ impl Platform {
         include_dirs: &[BnString],
         auto_type_source: &str,
     ) -> Result<TypeParserResult, TypeParserError> {
+        let mut settings = TypeParserSettings::new(self);
+        settings.file_name = filename.into();
+        settings.include_dirs = include_dirs
+            .iter()
+            .map(|d| PathBuf::from(d.to_string_lossy().into_owned()))
+            .collect();
+        settings.auto_type_source = auto_type_source.into();
+        self.parse_types_from_source_with_settings(src, &settings)
+            .map_err(|errors| legacy_parse_error(errors, filename))
+    }
+
+    pub fn parse_types_from_source_with_settings(
+        &self, src: &str, settings: &TypeParserSettings,
+    ) -> Result<TypeParserResult, Array<TypeParserError>> {
         let source_cstr = BnString::new(src);
-        let file_name_cstr = BnString::new(filename);
-        let auto_type_source = BnString::new(auto_type_source);
 
         let mut raw_result = BNTypeParserResult::default();
-        let mut error_string = ptr::null_mut();
-        let success = unsafe {
+        let mut errors = ptr::null_mut();
+        let mut error_count = 0;
+        let success = settings.with_api_object(|settings| unsafe {
             BNParseTypesFromSource(
                 self.handle,
                 source_cstr.as_ptr(),
-                file_name_cstr.as_ptr(),
+                settings,
                 &mut raw_result,
-                &mut error_string,
-                include_dirs.as_ptr() as *mut *const ffi::c_char,
-                include_dirs.len(),
-                auto_type_source.as_ptr(),
+                &mut errors,
+                &mut error_count,
             )
-        };
+        });
 
-        // Core allocates the result and the error text whether or not parsing succeeds.
-        assert!(!error_string.is_null());
-        let error_string = unsafe { BnString::into_string(error_string) };
+        let errors = unsafe { Array::new(errors, error_count, ()) };
         let result = success.then(|| TypeParserResult::from_raw(&raw_result));
         TypeParserResult::free_raw(raw_result);
-        result.ok_or_else(|| {
-            TypeParserError::new(
-                TypeParserErrorSeverity::FatalSeverity,
-                error_string,
-                filename.to_string(),
-                0,
-                0,
-            )
-        })
+        result.ok_or(errors)
     }
 
     // TODO: Documentation, specifically how this differs from the TypeParser impl
@@ -407,37 +425,46 @@ impl Platform {
         include_dirs: &[BnString],
         auto_type_source: &str,
     ) -> Result<TypeParserResult, TypeParserError> {
-        let file_name_cstr = BnString::new(filename);
-        let auto_type_source = BnString::new(auto_type_source);
+        let mut settings = TypeParserSettings::new(self);
+        settings.include_dirs = include_dirs
+            .iter()
+            .map(|d| PathBuf::from(d.to_string_lossy().into_owned()))
+            .collect();
+        settings.auto_type_source = auto_type_source.into();
+        self.parse_types_from_source_file_with_settings(filename, Some(&settings))
+            .map_err(|errors| legacy_parse_error(errors, filename))
+    }
 
+    /// Read and parse `filename` using this platform and its registered types.
+    /// The path overrides the settings filename for this call. Pass `None` for defaults.
+    pub fn parse_types_from_source_file_with_settings(
+        &self,
+        filename: &str,
+        settings: Option<&TypeParserSettings>,
+    ) -> Result<TypeParserResult, Array<TypeParserError>> {
+        let filename = BnString::new(filename);
         let mut raw_result = BNTypeParserResult::default();
-        let mut error_string = ptr::null_mut();
-        let success = unsafe {
+        let mut errors = ptr::null_mut();
+        let mut error_count = 0;
+        let mut parse = |settings| unsafe {
             BNParseTypesFromSourceFile(
                 self.handle,
-                file_name_cstr.as_ptr(),
+                filename.as_ptr(),
+                settings,
                 &mut raw_result,
-                &mut error_string,
-                include_dirs.as_ptr() as *mut *const ffi::c_char,
-                include_dirs.len(),
-                auto_type_source.as_ptr(),
+                &mut errors,
+                &mut error_count,
             )
         };
+        let success = match settings {
+            Some(settings) => settings.with_api_object(|raw| parse(raw)),
+            None => parse(ptr::null()),
+        };
 
-        // Core allocates the result and the error text whether or not parsing succeeds.
-        assert!(!error_string.is_null());
-        let error_string = unsafe { BnString::into_string(error_string) };
+        let errors = unsafe { Array::new(errors, error_count, ()) };
         let result = success.then(|| TypeParserResult::from_raw(&raw_result));
         TypeParserResult::free_raw(raw_result);
-        result.ok_or_else(|| {
-            TypeParserError::new(
-                TypeParserErrorSeverity::FatalSeverity,
-                error_string,
-                filename.to_string(),
-                0,
-                0,
-            )
-        })
+        result.ok_or(errors)
     }
 }
 

@@ -6774,11 +6774,10 @@ extern "C"
 		BNDataVariableAndNameAndDebugParser* vars, size_t count);
 	BINARYNINJACOREAPI bool BNGetDataVariableAtAddress(BNBinaryView* view, uint64_t addr, BNDataVariable* var);
 
-	BINARYNINJACOREAPI bool BNParseTypeString(BNBinaryView* view, const char* text, BNQualifiedNameAndType* result,
-	    char** errors, bool importDependencies);
-	BINARYNINJACOREAPI bool BNParseTypesString(BNBinaryView* view, const char* text, const char* const* options, size_t optionCount,
-		const char* const* includeDirs, size_t includeDirCount, BNTypeParserResult* result, char** errors,
-		bool importDependencies);
+	BINARYNINJACOREAPI bool BNParseTypeString(BNBinaryView* view, const char* text, const BNTypeParserSettings* settings, BNQualifiedNameAndType* result,
+	    BNTypeParserError** errors, size_t* errorCount);
+	BINARYNINJACOREAPI bool BNParseTypesString(BNBinaryView* view, const char* text, const BNTypeParserSettings* settings,
+		BNTypeParserResult* result, BNTypeParserError** errors, size_t* errorCount);
 	BINARYNINJACOREAPI void BNFreeQualifiedNameAndType(BNQualifiedNameAndType* obj);
 	BINARYNINJACOREAPI void BNFreeQualifiedNameAndTypeArray(BNQualifiedNameAndType* obj, size_t count);
 	BINARYNINJACOREAPI void BNFreeQualifiedNameTypeAndId(BNQualifiedNameTypeAndId* obj);
@@ -6858,14 +6857,11 @@ extern "C"
 	BINARYNINJACOREAPI bool BNTypeContainerGetTypeNamesAndIds(BNTypeContainer* container, char*** typeIds, BNQualifiedName** typeNames, size_t* count);
 	BINARYNINJACOREAPI size_t BNTypeContainerGetTypeCount(BNTypeContainer* container);
 	BINARYNINJACOREAPI bool BNTypeContainerParseTypeString(BNTypeContainer* container,
-		const char* source, bool importDepencencies, BNQualifiedNameAndType* result,
+		const char* source, const BNTypeParserSettings* settings, BNQualifiedNameAndType* result,
 		BNTypeParserError** errors, size_t* errorCount
 	);
 	BINARYNINJACOREAPI bool BNTypeContainerParseTypesFromSource(BNTypeContainer* container,
-		const char* source, const char* fileName,
-		const char* const* options, size_t optionCount,
-		const char* const* includeDirs, size_t includeDirCount,
-		const char* autoTypeSource, bool importDepencencies, BNTypeParserResult* result,
+		const char* source, const BNTypeParserSettings* settings, BNTypeParserResult* result,
 		BNTypeParserError** errors, size_t* errorCount
 	);
 	BINARYNINJACOREAPI BNTypeContainer* BNGetEmptyTypeContainer();
@@ -8389,14 +8385,12 @@ extern "C"
 	BINARYNINJACOREAPI BNExternalLocation** BNBinaryViewGetExternalLocations(BNBinaryView* view, size_t* count);
 
 	// Source code processing
-	BINARYNINJACOREAPI bool BNPreprocessSource(const char* source, const char* fileName, char** output, char** errors,
-	    const char** includeDirs, size_t includeDirCount);
-	BINARYNINJACOREAPI bool BNParseTypesFromSource(BNPlatform* platform, const char* source, const char* fileName,
-	    BNTypeParserResult* result, char** errors, const char** includeDirs, size_t includeDirCount,
-	    const char* autoTypeSource);
-	BINARYNINJACOREAPI bool BNParseTypesFromSourceFile(BNPlatform* platform, const char* fileName,
-	    BNTypeParserResult* result, char** errors, const char** includeDirs, size_t includeDirCount,
-	    const char* autoTypeSource);
+	BINARYNINJACOREAPI bool BNPreprocessSource(BNPlatform* platform, const char* source, const BNTypeParserSettings* settings,
+		char** output, BNTypeParserError** errors, size_t* errorCount);
+	BINARYNINJACOREAPI bool BNParseTypesFromSource(BNPlatform* platform, const char* source, const BNTypeParserSettings* settings,
+	    BNTypeParserResult* result, BNTypeParserError** errors, size_t* errorCount);
+	BINARYNINJACOREAPI bool BNParseTypesFromSourceFile(BNPlatform* platform, const char* fileName, const BNTypeParserSettings* settings,
+	    BNTypeParserResult* result, BNTypeParserError** errors, size_t* errorCount);
 
 	BINARYNINJACOREAPI BNTypeParser* BNRegisterTypeParser(
 		const char* name, BNTypeParserCallbacks* callbacks);

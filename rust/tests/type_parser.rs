@@ -2,8 +2,8 @@ use binaryninja::headless::Session;
 use binaryninja::platform::Platform;
 use binaryninja::types::parser::{register_type_parser, ParsedType, TypeParserOption};
 use binaryninja::types::{
-    CoreTypeParser, QualifiedNameAndType, Type, TypeParser, TypeParserError, TypeParserResult,
-    TypeParserSettings,
+    CoreTypeParser, QualifiedNameAndType, Type, TypeContainer, TypeParser, TypeParserError,
+    TypeParserResult, TypeParserSettings,
 };
 use binaryninjacore_sys::BNTypeParserErrorSeverity::ErrorSeverity;
 use std::path::PathBuf;
@@ -234,6 +234,72 @@ fn test_custom_parser_success() {
         .expect("Parsed value_t");
     assert_eq!(parsed_type.name, "value_t".into());
     assert_eq!(Type::int(4, true), parsed_type.ty);
+}
+
+#[test]
+fn test_platform_and_container_settings_wrappers() {
+    let _session = Session::new().expect("Failed to initialize session");
+    let empty = TypeContainer::empty();
+    assert!(empty.parse_type_string("int *value", false).is_err());
+    let platform = Platform::by_name("windows-x86_64").unwrap();
+    let other_platform = Platform::by_name("windows-x86").unwrap();
+    let mut settings = TypeParserSettings::new(&other_platform);
+    settings.file_name = "wrapper.hpp".into();
+    settings.options = vec!["-DSETTING_TYPE=int".to_string()];
+    let output = platform
+        .preprocess_source_with_settings("SETTING_TYPE value;", &settings)
+        .map_err(|errors| errors.iter().collect::<Vec<_>>())
+        .expect("Preprocess with receiver platform");
+    assert!(output.to_string_lossy().contains("int value;"));
+    assert!(settings.existing_types.is_none());
+    let result = platform
+        .parse_types_from_source_with_settings("SETTING_TYPE* value;", &settings)
+        .map_err(|errors| errors.iter().collect::<Vec<_>>())
+        .expect("Parse with receiver platform");
+    assert_eq!(result.variables[0].ty.width(), 8);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("input.cpp");
+    let filename = path.to_str().unwrap();
+    std::fs::write(&path, "SETTING_TYPE* value;").unwrap();
+    let result = platform
+        .parse_types_from_source_file_with_settings(filename, Some(&settings))
+        .map_err(|errors| errors.iter().collect::<Vec<_>>())
+        .expect("Parse file with receiver platform");
+    assert_eq!(result.variables[0].ty.width(), 8);
+    assert_eq!(settings.file_name, "wrapper.hpp");
+    std::fs::write(&path, "int value;").unwrap();
+    let result = platform
+        .parse_types_from_source_file_with_settings(filename, None)
+        .map_err(|errors| errors.iter().collect::<Vec<_>>())
+        .expect("Parse file with default settings");
+    assert_eq!(result.variables[0].ty.width(), 4);
+    let container = platform.type_container();
+    let result = container
+        .parse_type_string_with_settings("SETTING_TYPE* value", &settings)
+        .map_err(|errors| errors.iter().collect::<Vec<_>>())
+        .expect("Parse with container platform");
+    assert_eq!(result.ty.width(), 8);
+    let result = container
+        .parse_types_from_source_with_settings("SETTING_TYPE* value;", &settings)
+        .map_err(|errors| errors.iter().collect::<Vec<_>>())
+        .expect("Parse source with container platform");
+    assert_eq!(result.variables[0].ty.width(), 8);
+    assert_eq!(settings.platform, other_platform);
+    assert_eq!(settings.file_name, "wrapper.hpp");
+    assert_eq!(settings.options, vec!["-DSETTING_TYPE=int"]);
+    let errors = platform
+        .parse_types_from_source_with_settings("#error wrapper diagnostic", &settings)
+        .expect_err("Invalid source must fail");
+    let error = errors.iter().next().expect("Structured diagnostic");
+    assert_eq!(error.file_name, "wrapper.hpp");
+    assert!(error.line > 0);
+
+    let error = platform
+        .parse_types_from_source("#error first\n#error second\n", "wrapper.hpp", &[], "")
+        .expect_err("Invalid source must fail");
+    assert!(error.message.contains("wrapper.hpp:1:2 first"));
+    assert!(error.message.contains("wrapper.hpp:2:2 second"));
+    assert!(error.message.ends_with("2 errors generated."));
 }
 
 struct FailingTypeParser;

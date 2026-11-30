@@ -358,12 +358,30 @@ bool TypeContainer::ParseTypeString(
 	std::vector<TypeParserError>& errors
 )
 {
+	auto platform = GetPlatform();
+	if (!platform)
+	{
+		errors.push_back(TypeParserError(FatalSeverity, "No Platform specified. Please pick a platform before trying to parse types."));
+		return false;
+	}
+	TypeParserSettings settings(platform);
+	settings.fileName = "string.hpp";
+	settings.importDependencies = importDependencies;
+	return ParseTypeString(source, settings, result, errors);
+}
+
+
+bool TypeContainer::ParseTypeString(const std::string& source, const TypeParserSettings& settings,
+	QualifiedNameAndType& result, std::vector<TypeParserError>& errors)
+{
 	BNQualifiedNameAndType apiResult;
 	BNTypeParserError* apiErrors;
 	size_t errorCount;
 
-	auto success = BNTypeContainerParseTypeString(m_object, source.c_str(), importDependencies, &apiResult,
+	auto apiSettings = settings.ToAPIStruct();
+	auto success = BNTypeContainerParseTypeString(m_object, source.c_str(), &apiSettings, &apiResult,
 		&apiErrors, &errorCount);
+	TypeParserSettings::FreeAPIStruct(&apiSettings);
 
 	auto parsedErrors = ParseAPIStructList<TypeParserError>(apiErrors, errorCount);
 	errors.insert(errors.end(), parsedErrors.begin(), parsedErrors.end());
@@ -404,27 +422,33 @@ bool TypeContainer::ParseTypesFromSource(
 	std::vector<TypeParserError>& errors
 )
 {
-	const char** apiOptions = new const char*[options.size()];
-	for (size_t i = 0; i < options.size(); ++i)
+	auto platform = GetPlatform();
+	if (!platform)
 	{
-		apiOptions[i] = options[i].c_str();
+		errors.push_back(TypeParserError(FatalSeverity, "No Platform specified. Please pick a platform before trying to parse types."));
+		return false;
 	}
-	const char** apiIncludeDirs = new const char*[includeDirs.size()];
-	for (size_t i = 0; i < includeDirs.size(); ++i)
-	{
-		apiIncludeDirs[i] = includeDirs[i].c_str();
-	}
+	TypeParserSettings settings(platform);
+	settings.fileName = fileName;
+	settings.options = options;
+	settings.includeDirs = includeDirs;
+	settings.autoTypeSource = autoTypeSource;
+	settings.importDependencies = importDependencies;
+	return ParseTypesFromSource(text, settings, result, errors);
+}
 
+
+bool TypeContainer::ParseTypesFromSource(const std::string& text, const TypeParserSettings& settings,
+	TypeParserResult& result, std::vector<TypeParserError>& errors)
+{
 	BNTypeParserResult apiResult;
 	BNTypeParserError* apiErrors;
 	size_t errorCount;
 
-	auto success = BNTypeContainerParseTypesFromSource(m_object, text.c_str(), fileName.c_str(),
-		apiOptions, options.size(), apiIncludeDirs, includeDirs.size(), autoTypeSource.c_str(), importDependencies,
+	auto apiSettings = settings.ToAPIStruct();
+	auto success = BNTypeContainerParseTypesFromSource(m_object, text.c_str(), &apiSettings,
 		&apiResult, &apiErrors, &errorCount);
-
-	delete [] apiOptions;
-	delete [] apiIncludeDirs;
+	TypeParserSettings::FreeAPIStruct(&apiSettings);
 
 	auto parsedErrors = ParseAPIStructList<TypeParserError>(apiErrors, errorCount);
 	errors.insert(errors.end(), parsedErrors.begin(), parsedErrors.end());

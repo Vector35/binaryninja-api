@@ -71,6 +71,7 @@ from . import debuginfo
 from . import flowgraph
 from . import project
 from . import typearchive
+from . import typeparser
 # The following are imported as such to allow the type checker disambiguate the module name
 # from properties and methods of the same name
 from . import workflow as _workflow
@@ -8760,85 +8761,137 @@ class BinaryView:
 
 		return iter(LinearDisassemblyIterator(self, settings))
 
-	def parse_type_string(self, text: str, import_dependencies: bool = True) -> Tuple['_types.Type', '_types.QualifiedName']:
-		"""
-		``parse_type_string`` parses string containing C into a single type :py:class:`Type`.
-		In contrast to the :py:func:`~binaryninja.platform.Platform.parse_types_from_source` or :py:func:`~binaryninja.platform.Platform.parse_types_from_source_file`, ``parse_type_string``
-		can only load a single type, though it can take advantage of existing type information in the binary
-		view, while those two APIs do not.
+	@overload
+	def parse_type_string(
+		self, text: str, settings: Optional['typeparser.TypeParserSettings'] = None,
+	) -> Tuple['_types.Type', '_types.QualifiedName']:
+		...
 
-		:param str text: C source code string of type to create
-		:param import_dependencies: If Type Library types should be imported during parsing
-		:return: A tuple of a :py:class:`Type` and type name
-		:rtype: tuple(Type, QualifiedName)
+	@overload
+	def parse_type_string(self, text: str, import_dependencies: bool = True) -> Tuple['_types.Type', '_types.QualifiedName']:
+		...
+
+	def parse_type_string(
+		self, text: str, *args, **kwargs,
+	) -> Tuple['_types.Type', '_types.QualifiedName']:
+		"""
+		Parse a single declaration using this view's platform and existing types.
+
+		:param text: Source code containing the declaration
+		:param settings: Optional :py:class:`~binaryninja.typeparser.TypeParserSettings`. The view
+			overrides the platform and existing types.
+		:return: The parsed ``(type, name)`` pair
+		:raises SyntaxError: If parsing or dependency resolution fails
 		:Example:
 
 			>>> bv.parse_type_string("int foo")
 			(<type: int32_t>, 'foo')
-			>>>
+			>>> settings = TypeParserSettings(import_dependencies=False)
+			>>> bv.parse_type_string("int foo", settings)
+			(<type: int32_t>, 'foo')
 		"""
 		if not isinstance(text, str):
 			raise ValueError("Source must be a string")
+		if len(args) > 0 and isinstance(args[0], typeparser.TypeParserSettings):
+			settings = args[0]
+			if len(args) != 1 or len(kwargs) != 0:
+				raise TypeError("Invalid arguments passed to parse_type_string(text, settings)")
+		elif kwargs.get('settings') is not None:
+			settings = kwargs['settings']
+			if not isinstance(settings, typeparser.TypeParserSettings) or len(args) != 0 or len(kwargs) != 1:
+				raise TypeError("Invalid arguments passed to parse_type_string(text, settings)")
+		else:
+			# Legacy style call
+			import_dependencies = args[0] if args and args[0] is not None else kwargs.get('import_dependencies', True)
+
+			if self.platform is None:
+				raise SyntaxError("No Platform specified. Please pick a platform before trying to parse types.")
+			settings = typeparser.TypeParserSettings(self.platform, "string.hpp", import_dependencies=import_dependencies)
 		result = core.BNQualifiedNameAndType()
 		assert result is not None, "core.BNQualifiedNameAndType returned None"
+		errors = ctypes.POINTER(core.BNTypeParserError)()
+		error_count = ctypes.c_ulonglong()
 		try:
-			errors = ctypes.c_char_p()
-			if not core.BNParseTypeString(self.handle, text, result, errors, import_dependencies):
-				assert errors.value is not None, "core.BNParseTypeString returned 'errors' set to None"
-				error_str = errors.value.decode("utf-8")
-				core.free_string(errors)
-				raise SyntaxError(error_str)
+			if not core.BNParseTypeString(
+				self.handle, text, settings._to_core_struct(), result, errors, error_count
+			):
+				raise SyntaxError(typeparser.TypeParser.format_parse_errors([
+					typeparser.TypeParserError._from_core_struct(errors[i]) for i in range(error_count.value)
+				]))
 			type_obj = _types.Type.create(core.BNNewTypeReference(result.type), platform=self.platform)
 			name = _types.QualifiedName._from_core_struct(result.name)
 			return type_obj, name
 		finally:
+			core.BNFreeTypeParserErrors(errors, error_count.value)
 			core.BNFreeQualifiedNameAndType(result)
 
-	def parse_types_from_string(self, text: str, options: Optional[List[str]] = None, include_dirs: Optional[List[str]] = None, import_dependencies: bool = True) -> '_types.BasicTypeParserResult':
-		"""
-		``parse_types_from_string`` parses string containing C into a :py:class:`BasicTypeParserResult` objects. This API
-		unlike the :py:func:`~binaryninja.platform.Platform.parse_types_from_source` allows the reference of types already defined
-		in the BinaryView.
+	@overload
+	def parse_types_from_string(
+		self, text: str, settings: Optional['typeparser.TypeParserSettings'] = None,
+	) -> 'typeparser.BasicTypeParserResult':
+		...
 
-		:param str text: C source code string of types, variables, and function types, to create
-		:param options: Optional list of string options to be passed into the type parser
-		:param include_dirs: Optional list of header search directories
-		:param import_dependencies: If Type Library types should be imported during parsing
-		:return: :py:class:`~binaryninja.typeparser.BasicTypeParserResult` (a SyntaxError is thrown on parse error)
-		:rtype: BasicTypeParserResult
+	@overload
+	def parse_types_from_string(
+		self, text: str, options: Optional[List[str]] = None, include_dirs: Optional[List[str]] = None,
+		import_dependencies: bool = True,
+	) -> 'typeparser.BasicTypeParserResult':
+		...
+
+	def parse_types_from_string(
+		self, text: str, *args, **kwargs,
+	) -> 'typeparser.BasicTypeParserResult':
+		"""
+		Parse a block of source using this view's platform and existing types.
+
+		:param text: Source code to parse
+		:param settings: Optional :py:class:`~binaryninja.typeparser.TypeParserSettings`. The view
+			overrides the platform and existing types.
+		:return: Parsed types, variables, and functions
+		:raises SyntaxError: If parsing or dependency resolution fails
 		:Example:
 
-			>>> bv.parse_types_from_string('int foo;\\nint bar(int x);\\nstruct bas{int x,y;};\\n')
-			({types: {'bas': <type: struct bas>}, variables: {'foo': <type: int32_t>}, functions:{'bar':
-			<type: int32_t(int32_t x)>}}, '')
-			>>>
+			>>> settings = TypeParserSettings(options=["-DWORD=int"])
+			>>> result = bv.parse_types_from_string("WORD foo; WORD bar(int x);", settings)
+			>>> result.variables["foo"]
+			<type: int32_t>
 		"""
 		if not isinstance(text, str):
 			raise ValueError("Source must be a string")
 
-		if options is None:
-			options = []
-		if include_dirs is None:
-			include_dirs = []
+		if len(args) > 0 and isinstance(args[0], typeparser.TypeParserSettings):
+			settings = args[0]
+			if len(args) != 1 or len(kwargs) != 0:
+				raise TypeError("Invalid arguments passed to parse_types_from_string(text, settings)")
+		elif kwargs.get('settings') is not None:
+			settings = kwargs['settings']
+			if not isinstance(settings, typeparser.TypeParserSettings) or len(args) != 0 or len(kwargs) != 1:
+				raise TypeError("Invalid arguments passed to parse_types_from_string(text, settings)")
+		else:
+			# Legacy style call
+			options = args[0] if len(args) > 0 else kwargs.get('options', None)
+			include_dirs = args[1] if len(args) > 1 else kwargs.get('include_dirs', None)
+			import_dependencies = args[2] if len(args) > 2 else kwargs.get('import_dependencies', True)
+
+			if self.platform is None:
+				raise SyntaxError("No Platform specified. Please pick a platform before trying to parse types.")
+			settings = typeparser.TypeParserSettings(
+				self.platform,
+				"sources.hpp",
+				options=options,
+				include_dirs=include_dirs,
+				import_dependencies=import_dependencies,
+			)
 
 		parse = core.BNTypeParserResult()
+		errors = ctypes.POINTER(core.BNTypeParserError)()
+		error_count = ctypes.c_ulonglong()
 		try:
-			options_cpp = (ctypes.c_char_p * len(options))()
-			for (i, s) in enumerate(options):
-				options_cpp[i] = core.cstr(s)
-
-			include_dirs_cpp = (ctypes.c_char_p * len(include_dirs))()
-			for (i, s) in enumerate(include_dirs):
-				include_dirs_cpp[i] = core.cstr(s)
-
-			errors = ctypes.c_char_p()
 			if not core.BNParseTypesString(
-					self.handle, text, options_cpp, len(options), include_dirs_cpp,
-					len(include_dirs), parse, errors, import_dependencies):
-				assert errors.value is not None, "core.BNParseTypesString returned errors set to None"
-				error_str = errors.value.decode("utf-8")
-				core.free_string(errors)
-				raise SyntaxError(error_str)
+					self.handle, text, settings._to_core_struct(), parse, errors, error_count):
+				raise SyntaxError(typeparser.TypeParser.format_parse_errors([
+					typeparser.TypeParserError._from_core_struct(errors[i]) for i in range(error_count.value)
+				]))
 
 			type_dict: Mapping[_types.QualifiedName, _types.Type] = {}
 			variables: Mapping[_types.QualifiedName, _types.Type] = {}
@@ -8860,6 +8913,7 @@ class BinaryView:
 				)
 			return _types.BasicTypeParserResult(type_dict, variables, functions)
 		finally:
+			core.BNFreeTypeParserErrors(errors, error_count.value)
 			core.BNFreeTypeParserResult(parse)
 
 	def parse_possiblevalueset(

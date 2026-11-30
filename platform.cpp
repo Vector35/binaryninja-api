@@ -780,42 +780,52 @@ bool Platform::ParseTypesFromSource(const string& source, const string& fileName
     map<QualifiedName, Ref<Type>>& variables, map<QualifiedName, Ref<Type>>& functions, string& errors,
     const vector<string>& includeDirs, const string& autoTypeSource)
 {
-	BNTypeParserResult result;
-	char* errorStr;
-	const char** includeDirList = new const char*[includeDirs.size()];
-
-	for (size_t i = 0; i < includeDirs.size(); i++)
-		includeDirList[i] = includeDirs[i].c_str();
-
+	TypeParserResult result;
+	vector<TypeParserError> parserErrors;
+	TypeParserSettings settings(this);
+	settings.fileName = fileName;
+	settings.includeDirs = includeDirs;
+	settings.autoTypeSource = autoTypeSource;
+	bool success = ParseTypesFromSource(source, settings, result, parserErrors);
+	errors = TypeParser::FormatParseErrors(parserErrors);
 	types.clear();
 	variables.clear();
 	functions.clear();
-
-	bool ok = BNParseTypesFromSource(m_object, source.c_str(), fileName.c_str(), &result, &errorStr, includeDirList,
-	    includeDirs.size(), autoTypeSource.c_str());
-	errors = errorStr;
-	BNFreeString(errorStr);
-	delete[] includeDirList;
-	if (!ok)
+	if (!success)
 	{
-		BNFreeTypeParserResult(&result);
 		return false;
 	}
-
-	for (const auto& parsed : ParseAPIStructList<ParsedType>(result.types, result.typeCount))
+	for (const auto& type : result.types)
 	{
-		types[parsed.name] = parsed.type;
+		types[type.name] = type.type;
 	}
-	for (const auto& parsed : ParseAPIStructList<ParsedType>(result.variables, result.variableCount))
+	for (const auto& variable : result.variables)
 	{
-		variables[parsed.name] = parsed.type;
+		variables[variable.name] = variable.type;
 	}
-	for (const auto& parsed : ParseAPIStructList<ParsedType>(result.functions, result.functionCount))
+	for (const auto& function : result.functions)
 	{
-		functions[parsed.name] = parsed.type;
+		functions[function.name] = function.type;
 	}
-	BNFreeTypeParserResult(&result);
 	return true;
+}
+
+
+bool Platform::ParseTypesFromSource(const string& source, const TypeParserSettings& settings,
+	TypeParserResult& result, vector<TypeParserError>& errors)
+{
+	BNTypeParserResult apiResult {};
+	BNTypeParserError* apiErrors;
+	size_t errorCount;
+	auto apiSettings = settings.ToAPIStruct();
+	bool success = BNParseTypesFromSource(
+		m_object, source.c_str(), &apiSettings, &apiResult, &apiErrors, &errorCount);
+	TypeParserSettings::FreeAPIStruct(&apiSettings);
+	result = TypeParserResult::FromAPIStruct(&apiResult);
+	errors = ParseAPIStructList<TypeParserError>(apiErrors, errorCount);
+	BNFreeTypeParserResult(&apiResult);
+	BNFreeTypeParserErrors(apiErrors, errorCount);
+	return success;
 }
 
 
@@ -823,40 +833,49 @@ bool Platform::ParseTypesFromSourceFile(const string& fileName, map<QualifiedNam
     map<QualifiedName, Ref<Type>>& variables, map<QualifiedName, Ref<Type>>& functions, string& errors,
     const vector<string>& includeDirs, const string& autoTypeSource)
 {
-	BNTypeParserResult result;
-	char* errorStr;
-	const char** includeDirList = new const char*[includeDirs.size()];
-
-	for (size_t i = 0; i < includeDirs.size(); i++)
-		includeDirList[i] = includeDirs[i].c_str();
-
+	TypeParserResult result;
+	vector<TypeParserError> parserErrors;
+	TypeParserSettings settings(this);
+	settings.includeDirs = includeDirs;
+	settings.autoTypeSource = autoTypeSource;
+	bool success = ParseTypesFromSourceFile(fileName, settings, result, parserErrors);
+	errors = TypeParser::FormatParseErrors(parserErrors);
 	types.clear();
 	variables.clear();
 	functions.clear();
-
-	bool ok = BNParseTypesFromSourceFile(
-	    m_object, fileName.c_str(), &result, &errorStr, includeDirList, includeDirs.size(), autoTypeSource.c_str());
-	errors = errorStr;
-	BNFreeString(errorStr);
-	delete[] includeDirList;
-	if (!ok)
+	if (!success)
 	{
-		BNFreeTypeParserResult(&result);
 		return false;
 	}
-
-	for (const auto& parsed : ParseAPIStructList<ParsedType>(result.types, result.typeCount))
+	for (const auto& type : result.types)
 	{
-		types[parsed.name] = parsed.type;
+		types[type.name] = type.type;
 	}
-	for (const auto& parsed : ParseAPIStructList<ParsedType>(result.variables, result.variableCount))
+	for (const auto& variable : result.variables)
 	{
-		variables[parsed.name] = parsed.type;
+		variables[variable.name] = variable.type;
 	}
-	for (const auto& parsed : ParseAPIStructList<ParsedType>(result.functions, result.functionCount))
+	for (const auto& function : result.functions)
 	{
-		functions[parsed.name] = parsed.type;
+		functions[function.name] = function.type;
 	}
-	BNFreeTypeParserResult(&result);
 	return true;
+}
+
+
+bool Platform::ParseTypesFromSourceFile(const string& fileName, const TypeParserSettings& settings,
+	TypeParserResult& result, vector<TypeParserError>& errors)
+{
+	BNTypeParserResult apiResult {};
+	BNTypeParserError* apiErrors;
+	size_t errorCount;
+	auto apiSettings = settings.ToAPIStruct();
+	bool success = BNParseTypesFromSourceFile(
+		m_object, fileName.c_str(), &apiSettings, &apiResult, &apiErrors, &errorCount);
+	TypeParserSettings::FreeAPIStruct(&apiSettings);
+	result = TypeParserResult::FromAPIStruct(&apiResult);
+	errors = ParseAPIStructList<TypeParserError>(apiErrors, errorCount);
+	BNFreeTypeParserResult(&apiResult);
+	BNFreeTypeParserErrors(apiErrors, errorCount);
+	return success;
 }

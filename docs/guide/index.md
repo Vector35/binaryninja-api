@@ -375,10 +375,21 @@ The Symbol List shows the following columns by default:
 - `Address`: the virtual address for the symbol
 - `Kind`: may be one of "Folder", "Function", "Data", and "Bare Symbol"
 - `Section`: the section of the binary the symbol appears in
+- `Code Ref.`: The total number of incoming code references to the function's entry address. Each referencing instruction counts separately, so one function that calls it twice adds two. Includes calls, other instruction references, user-added references, and self-references.
 
 Additionally, the following columns are hidden by default and can be enabled by right-clicking the header:
 
-- `Total Bytes`: in the case of functions, the sum of size of basic blocks
+- `Total Bytes`: The number of bytes of the basic blocks of a function. 
+- `Instructions`: For most architectures, this is just the number of native instructions. But it is actually calculating the amount of decoded instruction packets, which for architectures like Hexagon and C6X undershoots the number of instructions. For those architectures, it shows "Packets" in the UI. API will still use Instructions though. 
+- `Basic Blocks`: The number of basic blocks
+- `Callers`: The number of distinct functions that call the target function.
+- `Callees`: The number of distinct call targets across the target function's call sites
+- `Data Access`: The total number of references from the function's instructions to data, such as strings and globals. Each instruction and target pair counts separately. Includes automatic and user-added references. Targets covered by analyzed code in the source architecture are excluded, as are calls.
+- `LLIL Instructions`, `MLIL Instructions`, `HLIL Instructions`: The number of instructions in each intermediate language as of the last time it was generated. These show `—` until the IL has been generated for that function.
+
+Callers, Callees, Code Ref. and Data Access all show `~` until analysis finishes completely in the Symbols sidebar widget. If you abort or analysis otherwise fails to settle, it will stay like that until re-analysis. The API will still allow you to retrieve metrics, but they may be partial and most likely incorrect. 
+
+The API also provides `Function.recursive_reference_count`, which counts call sites in a function that target its own entry address. Non-call references and indirect recursion through other functions are excluded. This metric has no Symbol List column.
 
 These columns can be re-arranged, hidden, and used for sorting.
 

@@ -5,6 +5,7 @@
 #include <sstream>
 #include "binaryninjaapi.h"
 #include "il.h"
+#include "exception.h"
 #include "floatcompare.h"
 #include "lowlevelilinstruction.h"
 extern "C" {
@@ -498,8 +499,11 @@ void X86CommonArchitecture::SetInstructionInfoForInstruction(uint64_t addr, Inst
 		// case XED_ICLASS_UD0:
 		// case XED_ICLASS_UD1:
 		case XED_ICLASS_UD2:
-		case XED_ICLASS_HLT:
 			result.AddBranch(ExceptionBranch);
+			break;
+
+		case XED_ICLASS_HLT:
+			result.AddBranch(ModeledExceptionBranch, X86Exception::Hlt);
 			break;
 
 		default:
@@ -6861,6 +6865,14 @@ extern "C"
 
 		Architecture* x64 = new X64Architecture();
 		Architecture::Register(x64);
+
+		// An interrupt can resume privileged execution at the instruction following HLT.
+		for (auto* arch : {x16, x86, x64})
+		{
+			auto platform = arch->GetStandalonePlatform();
+			X86Exception::SetHltModel(platform, ContinueAfterException);
+			platform->SetExceptionDisplay({X86Exception::Hlt, UINT64_MAX, {"hlt", std::nullopt}});
+		}
 
 		// Register calling conventions
 		Ref<CallingConvention> conv;

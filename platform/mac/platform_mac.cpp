@@ -1,5 +1,6 @@
 #include "binaryninjaapi.h"
 #include "../../arch/arm64/exception.h"
+#include "../../arch/x86/exception.h"
 
 using namespace BinaryNinja;
 using namespace std;
@@ -14,6 +15,8 @@ class MacX86Platform: public Platform
 public:
 	MacX86Platform(Architecture* arch): Platform(arch, "mac-x86")
 	{
+		X86Exception::SetHltModel(this, TerminateAfterException);
+
 		Ref<CallingConvention> cc;
 
 		cc = arch->GetCallingConventionByName("cdecl");
@@ -55,6 +58,8 @@ class MacX64Platform: public Platform
 public:
 	MacX64Platform(Architecture* arch): Platform(arch, "mac-x86_64")
 	{
+		X86Exception::SetHltModel(this, TerminateAfterException);
+
 		Ref<CallingConvention> cc;
 
 		cc = arch->GetCallingConventionByName("sysv");

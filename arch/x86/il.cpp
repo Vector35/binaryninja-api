@@ -1,5 +1,6 @@
 #include <inttypes.h>
 #include "il.h"
+#include "exception.h"
 #include "floatcompare.h"
 #include "lowlevelilinstruction.h"
 #include "arch_x86_common_architecture.h"
@@ -4723,8 +4724,11 @@ bool GetLowLevelILForInstruction(Architecture* arch, const uint64_t addr, LowLev
 		il.AddInstruction(il.SystemCall());
 		break;
 
-	case XED_ICLASS_SYSEXIT:
 	case XED_ICLASS_HLT:
+		il.AddInstruction(il.Exception(X86Exception::Hlt));
+		break;
+
+	case XED_ICLASS_SYSEXIT:
 		il.AddInstruction(il.Trap(TRAP_GPF));
 		return false;
 

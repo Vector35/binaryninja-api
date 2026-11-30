@@ -1,6 +1,7 @@
 #include "binaryninjaapi.h"
 #include "../../arch/arm64/exception.h"
 #include "../../arch/armv7/exception.h"
+#include "../../arch/x86/exception.h"
 
 using namespace BinaryNinja;
 using namespace std;
@@ -15,6 +16,8 @@ class LinuxX86Platform: public Platform
 public:
 	LinuxX86Platform(Architecture* arch): Platform(arch, "linux-x86")
 	{
+		X86Exception::SetHltModel(this, TerminateAfterException);
+
 		Ref<CallingConvention> cc;
 
 		cc = arch->GetCallingConventionByName("sysv");
@@ -86,6 +89,8 @@ class LinuxX64Platform: public Platform
 public:
 	LinuxX64Platform(Architecture* arch): Platform(arch, "linux-x86_64")
 	{
+		X86Exception::SetHltModel(this, TerminateAfterException);
+
 		Ref<CallingConvention> cc;
 
 		cc = arch->GetCallingConventionByName("sysv");
@@ -114,6 +119,8 @@ class LinuxX32Platform: public Platform
 	public:
 	LinuxX32Platform(Architecture* arch): Platform(arch, "linux-x32")
 	{
+		X86Exception::SetHltModel(this, TerminateAfterException);
+
 		Ref<CallingConvention> cc;
 		cc = arch->GetCallingConventionByName("sysv");
 		if (cc)

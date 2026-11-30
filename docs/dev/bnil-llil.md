@@ -288,8 +288,13 @@ SVC, HVC, and SMC are continuing opaque traps for every immediate, including zer
 BKPT is a terminating breakpoint. The architecture does not assign service namespaces
 or calling conventions. Both endian variants of ARMv7 and Thumb-2 register one
 `smccc32` convention for explicit platform or instruction use. Linux ARM platforms
-explicitly select the namespace-0 service model and Linux syscall convention for SVC. Other architecture lifters and legacy
-`LLIL_SYSCALL`, `LLIL_BP`, and `LLIL_TRAP` behavior are unchanged.
+explicitly select the namespace-0 service model and Linux syscall convention for SVC. Legacy `LLIL_SYSCALL`, `LLIL_BP`, and
+`LLIL_TRAP` retain their existing behavior.
+
+On x86, `HLT` uses the exact discriminator `0xf4`. Bare x86 platforms register a continuing
+trap so analysis can follow execution after an interrupt wakes the processor. Kernel platforms
+inherit that rule. User-space platforms should set `TerminateAfterException` for `HLT`
+because executing it outside ring 0 raises a general-protection fault.
 
 The AArch32 convention follows the current SMCCC 1.2+ profile in Arm DEN0028 section 2.6:
 `r0` carries the complete 32-bit Function Identifier, `r1-r7` carry arguments, and

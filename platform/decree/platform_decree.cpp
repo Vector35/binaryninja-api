@@ -1,4 +1,5 @@
 #include "binaryninjaapi.h"
+#include "../../arch/x86/exception.h"
 
 using namespace BinaryNinja;
 using namespace std;
@@ -9,6 +10,8 @@ class DecreeX86Platform: public Platform
 public:
 	DecreeX86Platform(Architecture* arch): Platform(arch, "decree-x86")
 	{
+		X86Exception::SetHltModel(this, TerminateAfterException);
+
 		Ref<CallingConvention> cc;
 
 		cc = arch->GetCallingConventionByName("cdecl");

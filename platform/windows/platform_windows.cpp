@@ -1,5 +1,6 @@
 #include "binaryninjaapi.h"
 #include "../../arch/arm64/exception.h"
+#include "../../arch/x86/exception.h"
 #include "lowlevelilinstruction.h"
 
 using namespace BinaryNinja;
@@ -15,6 +16,8 @@ class WindowsX86Platform: public Platform
 public:
 	WindowsX86Platform(Architecture* arch): Platform(arch, "windows-x86")
 	{
+		X86Exception::SetHltModel(this, TerminateAfterException);
+
 		Ref<CallingConvention> cc;
 
 		m_fsbase = arch->GetRegisterByName("fsbase");
@@ -98,6 +101,8 @@ class WindowsX64Platform: public Platform
 public:
 	WindowsX64Platform(Architecture* arch): Platform(arch, "windows-x86_64")
 	{
+		X86Exception::SetHltModel(this, TerminateAfterException);
+
 		m_gsbase = arch->GetRegisterByName("gsbase");
 
 		Ref<CallingConvention> cc;

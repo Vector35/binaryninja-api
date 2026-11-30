@@ -1,4 +1,5 @@
 #include "binaryninjaapi.h"
+#include "../../arch/x86/exception.h"
 
 using namespace BinaryNinja;
 using namespace std;
@@ -10,6 +11,8 @@ class FreeBSDX86Platform: public Platform
 public:
 	FreeBSDX86Platform(Architecture* arch): Platform(arch, "freebsd-x86")
 	{
+		X86Exception::SetHltModel(this, TerminateAfterException);
+
 		Ref<CallingConvention> cc;
 
 		cc = arch->GetCallingConventionByName("cdecl");
@@ -35,6 +38,8 @@ class FreeBSDX64Platform: public Platform
 public:
 	FreeBSDX64Platform(Architecture* arch): Platform(arch, "freebsd-x86_64")
 	{
+		X86Exception::SetHltModel(this, TerminateAfterException);
+
 		Ref<CallingConvention> cc;
 
 		cc = arch->GetCallingConventionByName("sysv");

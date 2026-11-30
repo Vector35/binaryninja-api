@@ -442,7 +442,7 @@ typedef int __attr("a", "b") test;
 ```
 
 ```py
->>> TypeParser.default.parse_type_string('int __attr("a", "b") test', Platform["windows-x86"])[0][1].attributes
+>>> TypeParser.default.parse_type_string('int __attr("a", "b") test', TypeParserSettings(Platform["windows-x86"]))[0][1].attributes
 {'a': 'b'}
 ```
 

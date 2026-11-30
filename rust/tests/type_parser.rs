@@ -2,8 +2,8 @@ use binaryninja::headless::Session;
 use binaryninja::platform::Platform;
 use binaryninja::types::parser::{register_type_parser, ParsedType, TypeParserOption};
 use binaryninja::types::{
-    CoreTypeParser, QualifiedNameAndType, Type, TypeContainer, TypeParser, TypeParserError,
-    TypeParserResult, TypeParserSettings,
+    CoreTypeParser, QualifiedNameAndType, Type, TypeParser, TypeParserError, TypeParserResult,
+    TypeParserSettings,
 };
 use binaryninjacore_sys::BNTypeParserErrorSeverity::ErrorSeverity;
 use std::path::PathBuf;
@@ -53,36 +53,26 @@ impl TypeParser for OptionTextTypeParser {
         }
     }
 
-    fn preprocess_source(
+    fn preprocess_source_with_settings(
         &self,
         _source: &str,
-        _file_name: &str,
-        _platform: &Platform,
-        _existing_types: Option<&TypeContainer>,
-        _options: &[String],
-        _include_dirs: &[PathBuf],
+        _settings: &TypeParserSettings,
     ) -> Result<String, Vec<TypeParserError>> {
         Err(vec![])
     }
 
-    fn parse_types_from_source(
+    fn parse_types_from_source_with_settings(
         &self,
         _source: &str,
-        _file_name: &str,
-        _platform: &Platform,
-        _existing_types: Option<&TypeContainer>,
-        _options: &[String],
-        _include_dirs: &[PathBuf],
-        _auto_type_source: &str,
+        _settings: &TypeParserSettings,
     ) -> Result<TypeParserResult, Vec<TypeParserError>> {
         Err(vec![])
     }
 
-    fn parse_type_string(
+    fn parse_type_string_with_settings(
         &self,
         _source: &str,
-        _platform: &Platform,
-        _existing_types: Option<&TypeContainer>,
+        _settings: &TypeParserSettings,
     ) -> Result<QualifiedNameAndType, Vec<TypeParserError>> {
         Err(vec![])
     }
@@ -150,36 +140,28 @@ impl TypeParser for CannedTypeParser {
         None
     }
 
-    fn preprocess_source(
+    fn preprocess_source_with_settings(
         &self,
         source: &str,
-        _file_name: &str,
-        _platform: &Platform,
-        _existing_types: Option<&TypeContainer>,
-        options: &[String],
-        include_dirs: &[PathBuf],
+        settings: &TypeParserSettings,
     ) -> Result<String, Vec<TypeParserError>> {
         Ok(format!(
             "{source}: {} options, {} include dirs",
-            options.len(),
-            include_dirs.len()
+            settings.options.len(),
+            settings.include_dirs.len()
         ))
     }
 
-    fn parse_types_from_source(
+    fn parse_types_from_source_with_settings(
         &self,
         _source: &str,
-        file_name: &str,
-        _platform: &Platform,
-        _existing_types: Option<&TypeContainer>,
-        options: &[String],
-        include_dirs: &[PathBuf],
-        _auto_type_source: &str,
+        settings: &TypeParserSettings,
     ) -> Result<TypeParserResult, Vec<TypeParserError>> {
         let name = format!(
-            "{file_name}: {} options, {} include dirs",
-            options.len(),
-            include_dirs.len()
+            "{}: {} options, {} include dirs",
+            settings.file_name,
+            settings.options.len(),
+            settings.include_dirs.len()
         );
         Ok(TypeParserResult {
             types: vec![ParsedType {
@@ -192,11 +174,10 @@ impl TypeParser for CannedTypeParser {
         })
     }
 
-    fn parse_type_string(
+    fn parse_type_string_with_settings(
         &self,
         source: &str,
-        _platform: &Platform,
-        _existing_types: Option<&TypeContainer>,
+        _settings: &TypeParserSettings,
     ) -> Result<QualifiedNameAndType, Vec<TypeParserError>> {
         Ok(QualifiedNameAndType {
             name: source.into(),
@@ -262,36 +243,26 @@ impl TypeParser for FailingTypeParser {
         None
     }
 
-    fn preprocess_source(
+    fn preprocess_source_with_settings(
         &self,
         _source: &str,
-        _file_name: &str,
-        _platform: &Platform,
-        _existing_types: Option<&TypeContainer>,
-        _options: &[String],
-        _include_dirs: &[PathBuf],
+        _settings: &TypeParserSettings,
     ) -> Result<String, Vec<TypeParserError>> {
         Err(vec![])
     }
 
-    fn parse_types_from_source(
+    fn parse_types_from_source_with_settings(
         &self,
         _source: &str,
-        _file_name: &str,
-        _platform: &Platform,
-        _existing_types: Option<&TypeContainer>,
-        _options: &[String],
-        _include_dirs: &[PathBuf],
-        _auto_type_source: &str,
+        _settings: &TypeParserSettings,
     ) -> Result<TypeParserResult, Vec<TypeParserError>> {
         Err(vec![])
     }
 
-    fn parse_type_string(
+    fn parse_type_string_with_settings(
         &self,
         _source: &str,
-        _platform: &Platform,
-        _existing_types: Option<&TypeContainer>,
+        _settings: &TypeParserSettings,
     ) -> Result<QualifiedNameAndType, Vec<TypeParserError>> {
         Err(vec![TypeParserError::new(
             ErrorSeverity,
@@ -379,4 +350,39 @@ fn test_settings_properties() {
     assert!(settings.existing_types.is_none());
     assert!(settings.options.is_empty());
     assert!(settings.include_dirs.is_empty());
+}
+
+#[test]
+fn test_settings_parser_calls() {
+    let _session = Session::new().expect("Failed to initialize session");
+    let platform = Platform::by_name("windows-x86_64").unwrap();
+    let (_, parser) = register_type_parser("settings_canned_parser", CannedTypeParser);
+    let mut settings = TypeParserSettings::new(&platform);
+    settings.file_name = "settings.hpp".into();
+    settings.options = vec!["-DVALUE=42".into()];
+    settings.include_dirs = vec![PathBuf::from("/headers")];
+    assert_eq!(
+        parser
+            .preprocess_source_with_settings("source", &settings)
+            .unwrap(),
+        "source: 1 options, 1 include dirs",
+    );
+    let result = parser
+        .parse_types_from_source_with_settings("source", &settings)
+        .unwrap();
+    assert_eq!(
+        result.types[0].name,
+        "settings.hpp: 1 options, 1 include dirs".into()
+    );
+    let result = parser
+        .parse_type_string_with_settings("value", &settings)
+        .unwrap();
+    assert_eq!(result.name, "value".into());
+    let clang = CoreTypeParser::parser_by_name("ClangTypeParser").unwrap();
+    settings.options = vec!["-DSETTING_TYPE=int".into()];
+    let result = clang
+        .parse_type_string_with_settings("SETTING_TYPE value", &settings)
+        .unwrap();
+    assert_eq!(result.name, "value".into());
+    assert_eq!(result.ty, Type::int(4, true));
 }

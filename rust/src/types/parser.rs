@@ -173,44 +173,25 @@ impl TypeParser for CoreTypeParser {
         })
     }
 
-    fn preprocess_source(
+    fn preprocess_source_with_settings(
         &self,
         source: &str,
-        file_name: &str,
-        platform: &Platform,
-        existing_types: Option<&TypeContainer>,
-        options: &[String],
-        include_directories: &[PathBuf],
+        settings: &TypeParserSettings,
     ) -> Result<String, Vec<TypeParserError>> {
         let source_cstr = BnString::new(source);
-        let file_name_cstr = BnString::new(file_name);
-        let options: Vec<_> = options.iter().map(|o| o.to_cstr()).collect();
-        let options_raw: Vec<*const c_char> = options.iter().map(|o| o.as_ptr()).collect();
-        let include_directories: Vec<_> = include_directories
-            .iter()
-            .map(|d| d.clone().to_cstr())
-            .collect();
-        let include_directories_raw: Vec<*const c_char> =
-            include_directories.iter().map(|d| d.as_ptr()).collect();
         let mut result = std::ptr::null_mut();
         let mut errors = std::ptr::null_mut();
         let mut error_count = 0;
-        let success = unsafe {
+        let success = settings.with_api_object(|settings| unsafe {
             BNTypeParserPreprocessSource(
                 self.handle.as_ptr(),
                 source_cstr.as_ptr(),
-                file_name_cstr.as_ptr(),
-                platform.handle,
-                existing_types.map_or(std::ptr::null_mut(), |types| types.handle.as_ptr()),
-                options_raw.as_ptr(),
-                options_raw.len(),
-                include_directories_raw.as_ptr(),
-                include_directories_raw.len(),
+                settings,
                 &mut result,
                 &mut errors,
                 &mut error_count,
             )
-        };
+        });
         let errors: Array<TypeParserError> = unsafe { Array::new(errors, error_count, ()) };
         if success {
             assert!(!result.is_null());
@@ -221,47 +202,25 @@ impl TypeParser for CoreTypeParser {
         }
     }
 
-    fn parse_types_from_source(
+    fn parse_types_from_source_with_settings(
         &self,
         source: &str,
-        file_name: &str,
-        platform: &Platform,
-        existing_types: Option<&TypeContainer>,
-        options: &[String],
-        include_directories: &[PathBuf],
-        auto_type_source: &str,
+        settings: &TypeParserSettings,
     ) -> Result<TypeParserResult, Vec<TypeParserError>> {
         let source_cstr = BnString::new(source);
-        let file_name_cstr = BnString::new(file_name);
-        let options: Vec<_> = options.iter().map(|o| o.to_cstr()).collect();
-        let options_raw: Vec<*const c_char> = options.iter().map(|o| o.as_ptr()).collect();
-        let include_directories: Vec<_> = include_directories
-            .iter()
-            .map(|d| d.clone().to_cstr())
-            .collect();
-        let include_directories_raw: Vec<*const c_char> =
-            include_directories.iter().map(|d| d.as_ptr()).collect();
-        let auto_type_source = BnString::new(auto_type_source);
         let mut raw_result = BNTypeParserResult::default();
         let mut errors = std::ptr::null_mut();
         let mut error_count = 0;
-        let success = unsafe {
+        let success = settings.with_api_object(|settings| unsafe {
             BNTypeParserParseTypesFromSource(
                 self.handle.as_ptr(),
                 source_cstr.as_ptr(),
-                file_name_cstr.as_ptr(),
-                platform.handle,
-                existing_types.map_or(std::ptr::null_mut(), |types| types.handle.as_ptr()),
-                options_raw.as_ptr(),
-                options_raw.len(),
-                include_directories_raw.as_ptr(),
-                include_directories_raw.len(),
-                auto_type_source.as_ptr(),
+                settings,
                 &mut raw_result,
                 &mut errors,
                 &mut error_count,
             )
-        };
+        });
         let errors: Array<TypeParserError> = unsafe { Array::new(errors, error_count, ()) };
         let result = success.then(|| TypeParserResult::from_raw(&raw_result));
         // Core allocates the result whether or not parsing succeeds.
@@ -269,27 +228,25 @@ impl TypeParser for CoreTypeParser {
         result.ok_or_else(|| errors.to_vec())
     }
 
-    fn parse_type_string(
+    fn parse_type_string_with_settings(
         &self,
         source: &str,
-        platform: &Platform,
-        existing_types: Option<&TypeContainer>,
+        settings: &TypeParserSettings,
     ) -> Result<QualifiedNameAndType, Vec<TypeParserError>> {
         let source_cstr = BnString::new(source);
         let mut output = BNQualifiedNameAndType::default();
         let mut errors = std::ptr::null_mut();
         let mut error_count = 0;
-        let result = unsafe {
+        let result = settings.with_api_object(|settings| unsafe {
             BNTypeParserParseTypeString(
                 self.handle.as_ptr(),
                 source_cstr.as_ptr(),
-                platform.handle,
-                existing_types.map_or(std::ptr::null_mut(), |types| types.handle.as_ptr()),
+                settings,
                 &mut output,
                 &mut errors,
                 &mut error_count,
             )
-        };
+        });
         let errors: Array<TypeParserError> = unsafe { Array::new(errors, error_count, ()) };
         if result {
             Ok(QualifiedNameAndType::from_owned_raw(output))
@@ -308,7 +265,30 @@ impl Default for CoreTypeParser {
 }
 
 // TODO: Impl this on platform.
+/// A parser implementation borrows [`TypeParserSettings`] as read-only input.
+/// The settings and their existing type container are valid only during the callback.
 pub trait TypeParser {
+    /// Preprocess source with an extensible settings object.
+    fn preprocess_source_with_settings(
+        &self,
+        source: &str,
+        settings: &TypeParserSettings,
+    ) -> Result<String, Vec<TypeParserError>>;
+
+    /// Parse source with an extensible settings object.
+    fn parse_types_from_source_with_settings(
+        &self,
+        source: &str,
+        settings: &TypeParserSettings,
+    ) -> Result<TypeParserResult, Vec<TypeParserError>>;
+
+    /// Parse a declaration with an extensible settings object.
+    fn parse_type_string_with_settings(
+        &self,
+        source: &str,
+        settings: &TypeParserSettings,
+    ) -> Result<QualifiedNameAndType, Vec<TypeParserError>>;
+
     /// Get the string representation of an option for passing to parse_type_*.
     /// Returns a string representing the option if the parser supports it,
     /// otherwise None
@@ -333,7 +313,14 @@ pub trait TypeParser {
         existing_types: Option<&TypeContainer>,
         options: &[String],
         include_dirs: &[PathBuf],
-    ) -> Result<String, Vec<TypeParserError>>;
+    ) -> Result<String, Vec<TypeParserError>> {
+        let mut settings = TypeParserSettings::new(platform);
+        settings.file_name = file_name.into();
+        settings.existing_types = existing_types.cloned();
+        settings.options = options.to_vec();
+        settings.include_dirs = include_dirs.to_vec();
+        self.preprocess_source_with_settings(source, &settings)
+    }
 
     /// Parse an entire block of source into types, variables, and functions
     ///
@@ -353,7 +340,15 @@ pub trait TypeParser {
         options: &[String],
         include_dirs: &[PathBuf],
         auto_type_source: &str,
-    ) -> Result<TypeParserResult, Vec<TypeParserError>>;
+    ) -> Result<TypeParserResult, Vec<TypeParserError>> {
+        let mut settings = TypeParserSettings::new(platform);
+        settings.file_name = file_name.into();
+        settings.existing_types = existing_types.cloned();
+        settings.options = options.to_vec();
+        settings.include_dirs = include_dirs.to_vec();
+        settings.auto_type_source = auto_type_source.into();
+        self.parse_types_from_source_with_settings(source, &settings)
+    }
 
     /// Parse a single type and name from a string containing their definition.
     ///
@@ -365,7 +360,12 @@ pub trait TypeParser {
         source: &str,
         platform: &Platform,
         existing_types: Option<&TypeContainer>,
-    ) -> Result<QualifiedNameAndType, Vec<TypeParserError>>;
+    ) -> Result<QualifiedNameAndType, Vec<TypeParserError>> {
+        let mut settings = TypeParserSettings::new(platform);
+        settings.file_name = "string.hpp".into();
+        settings.existing_types = existing_types.cloned();
+        self.parse_type_string_with_settings(source, &settings)
+    }
 }
 
 impl CoreArrayProvider for CoreTypeParser {
@@ -639,39 +639,14 @@ unsafe extern "C" fn cb_get_option_text<T: TypeParser>(
 unsafe extern "C" fn cb_preprocess_source<T: TypeParser>(
     ctxt: *mut c_void,
     source: *const c_char,
-    file_name: *const c_char,
-    platform: *mut BNPlatform,
-    existing_types: *mut BNTypeContainer,
-    options: *const *const c_char,
-    option_count: usize,
-    include_dirs: *const *const c_char,
-    include_dir_count: usize,
+    settings: *const BNTypeParserSettings,
     result: *mut *mut c_char,
     errors: *mut *mut BNTypeParserError,
     error_count: *mut usize,
 ) -> bool {
     let ctxt: &T = &*(ctxt as *const T);
-    let platform = Platform { handle: platform };
-    let existing_types =
-        NonNull::new(existing_types).map(|handle| TypeContainer::from_lent_raw(handle));
-    let options_raw = unsafe { slice_from_raw_parts(options, option_count) };
-    let options: Vec<_> = options_raw
-        .iter()
-        .filter_map(|&r| raw_to_string(r))
-        .collect();
-    let includes_raw = unsafe { slice_from_raw_parts(include_dirs, include_dir_count) };
-    let includes: Vec<_> = includes_raw
-        .iter()
-        .filter_map(|&r| Some(PathBuf::from(raw_to_string(r)?)))
-        .collect();
-    match ctxt.preprocess_source(
-        &raw_to_string(source).unwrap(),
-        &raw_to_string(file_name).unwrap(),
-        &platform,
-        existing_types.as_deref(),
-        &options,
-        &includes,
-    ) {
+    let settings = &TypeParserSettings::from_api_object(&*settings);
+    match ctxt.preprocess_source_with_settings(&raw_to_string(source).unwrap(), settings) {
         Ok(inner_result) => {
             let bn_inner_result = BnString::new(inner_result);
             // NOTE: Dropped by `cb_free_string`
@@ -698,41 +673,14 @@ unsafe extern "C" fn cb_preprocess_source<T: TypeParser>(
 unsafe extern "C" fn cb_parse_types_from_source<T: TypeParser>(
     ctxt: *mut c_void,
     source: *const c_char,
-    file_name: *const c_char,
-    platform: *mut BNPlatform,
-    existing_types: *mut BNTypeContainer,
-    options: *const *const c_char,
-    option_count: usize,
-    include_dirs: *const *const c_char,
-    include_dir_count: usize,
-    auto_type_source: *const c_char,
+    settings: *const BNTypeParserSettings,
     result: *mut BNTypeParserResult,
     errors: *mut *mut BNTypeParserError,
     error_count: *mut usize,
 ) -> bool {
     let ctxt: &T = &*(ctxt as *const T);
-    let platform = Platform { handle: platform };
-    let existing_types =
-        NonNull::new(existing_types).map(|handle| TypeContainer::from_lent_raw(handle));
-    let options_raw = unsafe { slice_from_raw_parts(options, option_count) };
-    let options: Vec<_> = options_raw
-        .iter()
-        .filter_map(|&r| raw_to_string(r))
-        .collect();
-    let includes_raw = unsafe { slice_from_raw_parts(include_dirs, include_dir_count) };
-    let includes: Vec<_> = includes_raw
-        .iter()
-        .filter_map(|&r| Some(PathBuf::from(raw_to_string(r)?)))
-        .collect();
-    match ctxt.parse_types_from_source(
-        &raw_to_string(source).unwrap(),
-        &raw_to_string(file_name).unwrap(),
-        &platform,
-        existing_types.as_deref(),
-        &options,
-        &includes,
-        &raw_to_string(auto_type_source).unwrap(),
-    ) {
+    let settings = &TypeParserSettings::from_api_object(&*settings);
+    match ctxt.parse_types_from_source_with_settings(&raw_to_string(source).unwrap(), settings) {
         Ok(type_parser_result) => {
             *result = TypeParserResult::into_raw(type_parser_result);
             *errors = std::ptr::null_mut();
@@ -756,21 +704,14 @@ unsafe extern "C" fn cb_parse_types_from_source<T: TypeParser>(
 unsafe extern "C" fn cb_parse_type_string<T: TypeParser>(
     ctxt: *mut c_void,
     source: *const c_char,
-    platform: *mut BNPlatform,
-    existing_types: *mut BNTypeContainer,
+    settings: *const BNTypeParserSettings,
     result: *mut BNQualifiedNameAndType,
     errors: *mut *mut BNTypeParserError,
     error_count: *mut usize,
 ) -> bool {
     let ctxt: &T = &*(ctxt as *const T);
-    let platform = Platform { handle: platform };
-    let existing_types =
-        NonNull::new(existing_types).map(|handle| TypeContainer::from_lent_raw(handle));
-    match ctxt.parse_type_string(
-        &raw_to_string(source).unwrap(),
-        &platform,
-        existing_types.as_deref(),
-    ) {
+    let settings = &TypeParserSettings::from_api_object(&*settings);
+    match ctxt.parse_type_string_with_settings(&raw_to_string(source).unwrap(), settings) {
         Ok(inner_result) => {
             *result = QualifiedNameAndType::into_raw(inner_result);
             *errors = std::ptr::null_mut();

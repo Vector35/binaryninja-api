@@ -537,12 +537,21 @@ Note that most of the APIs that take a Type object also take a C-style type stri
 
 #### Importing a Header
 
-Importing a header goes through the same code path as parsing source directly. You will just have to read the file and specify the appropriate command-line arguments as an array. See [user type guide](../guide/types/typeimportexport.md#import-header-file) for directions for choosing arguments.
+Importing a header goes through the same code path as parsing source directly. Load its contents, and pass them to the parser as usual. Set `file_name` to the header path so diagnostics identify the file. See the [user type guide](../guide/types/typeimportexport.md#import-header-file) for help choosing compiler arguments.
 
 ```python
->>> with open('C:\projects\stdafx.h', 'r') as f:
-...     TypeParser.default.parse_types_from_source(f.read(), 'stdafx.h', Platform['windows-x86_64'], [], ['--target=x86_64-pc-windows-msvc', '-x', 'c', '-std', 'c99', r'-isystemC:\Program Files (x86)\Microsoft Visual Studio\2019\Professional\VC\Tools\MSVC\14.28.29333\include', r'-isystemC:\Program Files (x86)\Windows Kits\10\Include\10.0.19041.0\ucrt', r'-isystemC:\Program Files (x86)\Windows Kits\10\Include\10.0.19041.0\shared', r'-isystemC:\Program Files (x86)\Windows Kits\10\Include\10.0.19041.0\um'])
-(<types: [...], variables: [...], functions: [...]>, [])
+>>> settings = TypeParserSettings(Platform["windows-x86_64"], file_name=r"C:\projects\stdafx.h")
+>>> settings.options = [
+...     "--target=x86_64-pc-windows-msvc", "-x", "c", "-std=c99",
+...     r"-isystemC:\Program Files (x86)\Microsoft Visual Studio\2019\Professional\VC\Tools\MSVC\14.28.29333\include",
+...     r"-isystemC:\Program Files (x86)\Windows Kits\10\Include\10.0.19041.0\ucrt",
+...     r"-isystemC:\Program Files (x86)\Windows Kits\10\Include\10.0.19041.0\shared",
+...     r"-isystemC:\Program Files (x86)\Windows Kits\10\Include\10.0.19041.0\um",
+... ]
+>>> with open(settings.file_name) as f:
+...     result, errors = TypeParser.default.parse_types_from_source(f.read(), settings)
+>>> if result is None:
+...     print(TypeParser.format_parse_errors(errors))
 ```
 
 Using these APIs will give you a Python object with all the results, but won't actually apply them to the analysis in any way. If you want to replicate the importing behavior seen in the UI widget, there are a few additional steps you will need to take:

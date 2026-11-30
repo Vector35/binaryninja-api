@@ -36,7 +36,6 @@ from . import binaryview
 from . import platform
 from . import typecontainer
 from . import types
-from . import deprecation
 from .log import log_error_for_exception
 from .enums import TypeParserErrorSeverity, TypeParserOption
 
@@ -354,6 +353,10 @@ class TypeParser(metaclass=_TypeParserMetaclass):
 	def register(self):
 		"""
 		Register a custom parser with the API
+
+		.. note::
+			Custom parsers receive read-only :class:`TypeParserSettings` for the duration
+			of each callback. Do not retain the settings or their ``existing_types`` container.
 		"""
 		assert self.__class__.name is not None
 
@@ -408,30 +411,14 @@ class TypeParser(metaclass=_TypeParserMetaclass):
 			return False
 
 	def _preprocess_source(
-			self, ctxt, source, fileName, platform_, existingTypes,
-			options, optionCount, includeDirs, includeDirCount,
+			self, ctxt, source, settings,
 			output, errors, errorCount
 	) -> bool:
 		try:
 			source_py = core.pyNativeStr(source)
-			file_name_py = core.pyNativeStr(fileName)
-			platform_py = platform.CorePlatform._from_cache(handle=core.BNNewPlatformReference(platform_))
-
-			existing_types_py = None
-			if existingTypes:
-				existing_types_py = typecontainer.TypeContainer(handle=core.BNDuplicateTypeContainer(existingTypes))
-
-			options_py = []
-			for i in range(optionCount):
-				options_py.append(core.pyNativeStr(options[i]))
-
-			include_dirs_py = []
-			for i in range(includeDirCount):
-				include_dirs_py.append(core.pyNativeStr(includeDirs[i]))
-
-			(output_py, errors_py) = self.preprocess_source(
-				source_py, file_name_py, platform_py, existing_types_py, options_py,
-				include_dirs_py)
+			output_py, errors_py = self.preprocess_source(
+				source_py, TypeParserSettings._from_core_struct(settings.contents)
+			)
 
 			if errors is not None:
 				errors[0] = self._return_errors(errors_py)
@@ -449,32 +436,14 @@ class TypeParser(metaclass=_TypeParserMetaclass):
 			return False
 
 	def _parse_types_from_source(
-			self, ctxt, source, fileName, platform_, existingTypes,
-			options, optionCount, includeDirs, includeDirCount, autoTypeSource,
+			self, ctxt, source, settings,
 			result, errors, errorCount
 	) -> bool:
 		try:
 			source_py = core.pyNativeStr(source)
-			file_name_py = core.pyNativeStr(fileName)
-			platform_py = platform.CorePlatform._from_cache(handle=core.BNNewPlatformReference(platform_))
-
-			existing_types_py = None
-			if existingTypes:
-				existing_types_py = typecontainer.TypeContainer(handle=core.BNDuplicateTypeContainer(existingTypes))
-
-			options_py = []
-			for i in range(optionCount):
-				options_py.append(core.pyNativeStr(options[i]))
-
-			include_dirs_py = []
-			for i in range(includeDirCount):
-				include_dirs_py.append(core.pyNativeStr(includeDirs[i]))
-
-			auto_type_source = core.pyNativeStr(autoTypeSource) or ""
-
-			(result_py, errors_py) = self.parse_types_from_source(
-				source_py, file_name_py, platform_py, existing_types_py, options_py,
-				include_dirs_py, auto_type_source)
+			result_py, errors_py = self.parse_types_from_source(
+				source_py, TypeParserSettings._from_core_struct(settings.contents)
+			)
 
 			if errors is not None:
 				errors[0] = self._return_errors(errors_py)
@@ -494,19 +463,14 @@ class TypeParser(metaclass=_TypeParserMetaclass):
 			return False
 
 	def _parse_type_string(
-			self, ctxt, source, platform_, existingTypes,
+			self, ctxt, source, settings,
 			result, errors, errorCount
 	) -> bool:
 		try:
 			source_py = core.pyNativeStr(source)
-			platform_py = platform.CorePlatform._from_cache(handle=core.BNNewPlatformReference(platform_))
-
-			existing_types_py = None
-			if existingTypes:
-				existing_types_py = typecontainer.TypeContainer(handle=core.BNDuplicateTypeContainer(existingTypes))
-
-			(result_py, errors_py) = self.parse_type_string(
-				source_py, platform_py, existing_types_py)
+			result_py, errors_py = self.parse_type_string(
+				source_py, TypeParserSettings._from_core_struct(settings.contents)
+			)
 
 			if errors is not None:
 				errors[0] = self._return_errors(errors_py)
@@ -574,56 +538,40 @@ class TypeParser(metaclass=_TypeParserMetaclass):
 		return None
 
 	def preprocess_source(
-			self, source: str, file_name: str, platform: 'platform.Platform',
-			existing_types: Optional['types.TypeContainerType'] = None,
-			options: Optional[List[str]] = None, include_dirs: Optional[List[str]] = None
+			self, source: str, settings: TypeParserSettings,
 	) -> Tuple[Optional[str], List[TypeParserError]]:
 		"""
 		Preprocess a block of source, returning the source that would be parsed
 
 		:param source: Source code to process
-		:param file_name: Name of the file containing the source (does not need to exist on disk)
-		:param platform: Platform to assume the source is relevant to
-		:param existing_types: Optional collection of all existing types to use for parsing context
-		:param options: Optional string arguments to pass as options, e.g. command line arguments
-		:param include_dirs: Optional list of directories to include in the header search path
-		:return: A tuple of (preproccessed source, errors), where the preproccessed source
-		         is None if there was a fatal error.
+		:param settings: Platform, filename, type context, and parser options
+		:return: ``(preprocessed_source, diagnostics)``. The source is None on failure;
+		         diagnostics can include warnings on success.
 		"""
 		raise NotImplementedError("Not implemented")
 
 	def parse_types_from_source(
-			self, source: str, file_name: str, platform: 'platform.Platform',
-			existing_types: Optional['types.TypeContainerType'] = None,
-			options: Optional[List[str]] = None, include_dirs: Optional[List[str]] = None,
-			auto_type_source: str = ""
+			self, source: str, settings: TypeParserSettings,
 	) -> Tuple[Optional[TypeParserResult], List[TypeParserError]]:
 		"""
 		Parse an entire block of source into types, variables, and functions
 
 		:param source: Source code to parse
-		:param file_name: Name of the file containing the source (optional: exists on disk)
-		:param platform: Platform to assume the types are relevant to
-		:param existing_types: Optional container of all existing types to use for parsing context
-		:param options: Optional string arguments to pass as options, e.g. command line arguments
-		:param include_dirs: Optional list of directories to include in the header search path
-		:param auto_type_source: Optional source of types if used for automatically generated types
+		:param settings: Platform, filename, type context, and parser options
 		:return: A tuple of (result, errors) where the result is None if there was a fatal error
 		"""
 		raise NotImplementedError("Not implemented")
 
 	def parse_type_string(
-			self, source: str, platform: 'platform.Platform',
-			existing_types: Optional['types.TypeContainerType'] = None
+			self, source: str, settings: TypeParserSettings,
 	) -> Tuple[Optional[Tuple['types.QualifiedNameType', 'types.Type']], List[TypeParserError]]:
 		"""
 		Parse a single type and name from a string containing their definition.
 
 		:param source: Source code to parse
-		:param platform: Platform to assume the types are relevant to
-		:param existing_types: Optional container of all existing types to use for parsing context
-		:return: A tuple of (result, errors) where result is a tuple of (type, name) or
-		         None of there was a fatal error.
+		:param settings: Platform, filename, type context, and parser options
+		:return: ``(result, diagnostics)``, where ``result`` is ``(name, type)`` on
+		         success or None on failure. Diagnostics can include warnings on success.
 		"""
 		raise NotImplementedError("Not implemented")
 
@@ -639,40 +587,35 @@ class CoreTypeParser(TypeParser):
 		return result
 
 	def preprocess_source(
-			self, source: str, file_name: str, platform: 'platform.Platform',
-			existing_types: Optional['types.TypeContainerType'] = None,
-			options: Optional[List[str]] = None, include_dirs: Optional[List[str]] = None
+			self, source: str, *args, **kwargs,
 	) -> Tuple[Optional[str], List[TypeParserError]]:
-		if options is None:
-			options = []
-		if include_dirs is None:
-			include_dirs = []
+		if len(args) > 0 and isinstance(args[0], TypeParserSettings):
+			settings = args[0]
+			if len(args) != 1 or len(kwargs) != 0:
+				raise TypeError("Invalid arguments passed to preprocess_source(source, settings)")
+		elif 'settings' in kwargs:
+			settings = kwargs['settings']
+			if not isinstance(settings, TypeParserSettings) or len(args) != 0 or len(kwargs) != 1:
+				raise TypeError("Invalid arguments passed to preprocess_source(source, settings)")
+		else:
+			# Legacy style call
+			file_name = args[0] if len(args) > 0 else kwargs.get('file_name', None)
+			platform = args[1] if len(args) > 1 else kwargs.get('platform', None)
+			existing_types = args[2] if len(args) > 2 else kwargs.get('existing_types', None)
+			options = args[3] if len(args) > 3 else kwargs.get('options', None)
+			include_dirs = args[4] if len(args) > 4 else kwargs.get('include_dirs', None)
 
-		existing_types_cpp = None
-		if existing_types is not None:
-			if isinstance(existing_types, (binaryview.BinaryView,)):
-				existing_types_cpp = existing_types.type_container
-			elif isinstance(existing_types, (typecontainer.TypeContainer,)):
-				existing_types_cpp = existing_types
-			else:
-				assert False, "Unexpected type container type"
+			if file_name is None or platform is None:
+				raise TypeError("Invalid arguments passed to preprocess_source(source, file_name, platform, existing_types, options, include_dirs)")
 
-		options_cpp = (ctypes.c_char_p * len(options))()
-		for (i, s) in enumerate(options):
-			options_cpp[i] = core.cstr(s)
-
-		include_dirs_cpp = (ctypes.c_char_p * len(include_dirs))()
-		for (i, s) in enumerate(include_dirs):
-			include_dirs_cpp[i] = core.cstr(s)
+			settings = TypeParserSettings(platform, file_name, existing_types, options, include_dirs)
 
 		output_cpp = ctypes.c_char_p()
 		errors_cpp = ctypes.POINTER(core.BNTypeParserError)()
 		error_count = ctypes.c_size_t()
 
 		success = core.BNTypeParserPreprocessSource(
-			self.handle, source, file_name, platform.handle,
-			existing_types_cpp.handle if existing_types_cpp is not None else None,
-			options_cpp, len(options), include_dirs_cpp, len(include_dirs),
+			self.handle, source, settings._to_core_struct(),
 			output_cpp, errors_cpp, error_count
 		)
 
@@ -690,42 +633,36 @@ class CoreTypeParser(TypeParser):
 		return output, errors
 
 	def parse_types_from_source(
-			self, source: str, file_name: str, platform: 'platform.Platform',
-			existing_types: Optional['types.TypeContainerType'] = None,
-			options: Optional[List[str]] = None, include_dirs: Optional[List[str]] = None,
-			auto_type_source: str = ""
+			self, source: str, *args, **kwargs,
 	) -> Tuple[Optional[TypeParserResult], List[TypeParserError]]:
-		if options is None:
-			options = []
-		if include_dirs is None:
-			include_dirs = []
+		if len(args) > 0 and isinstance(args[0], TypeParserSettings):
+			settings = args[0]
+			if len(args) != 1 or len(kwargs) != 0:
+				raise TypeError("Invalid arguments passed to parse_types_from_source(source, settings)")
+		elif 'settings' in kwargs:
+			settings = kwargs['settings']
+			if not isinstance(settings, TypeParserSettings) or len(args) != 0 or len(kwargs) != 1:
+				raise TypeError("Invalid arguments passed to parse_types_from_source(source, settings)")
+		else:
+			# Legacy style call
+			file_name = args[0] if len(args) > 0 else kwargs.get('file_name', None)
+			platform = args[1] if len(args) > 1 else kwargs.get('platform', None)
+			existing_types = args[2] if len(args) > 2 else kwargs.get('existing_types', None)
+			options = args[3] if len(args) > 3 else kwargs.get('options', None)
+			include_dirs = args[4] if len(args) > 4 else kwargs.get('include_dirs', None)
+			auto_type_source = args[5] if len(args) > 5 else kwargs.get('auto_type_source', "")
 
-		existing_types_cpp = None
-		if existing_types is not None:
-			if isinstance(existing_types, (binaryview.BinaryView,)):
-				existing_types_cpp = existing_types.type_container
-			elif isinstance(existing_types, (typecontainer.TypeContainer,)):
-				existing_types_cpp = existing_types
-			else:
-				assert False, "Unexpected type container type"
+			if file_name is None or platform is None:
+				raise TypeError("Invalid arguments passed to parse_types_from_source(source, file_name, platform, existing_types, options, include_dirs, auto_type_source)")
 
-		options_cpp = (ctypes.c_char_p * len(options))()
-		for (i, s) in enumerate(options):
-			options_cpp[i] = core.cstr(s)
-
-		include_dirs_cpp = (ctypes.c_char_p * len(include_dirs))()
-		for (i, s) in enumerate(include_dirs):
-			include_dirs_cpp[i] = core.cstr(s)
+			settings = TypeParserSettings(platform, file_name, existing_types, options, include_dirs, auto_type_source)
 
 		result_cpp = core.BNTypeParserResult()
 		errors_cpp = ctypes.POINTER(core.BNTypeParserError)()
 		error_count = ctypes.c_size_t()
 
 		success = core.BNTypeParserParseTypesFromSource(
-			self.handle, source, file_name, platform.handle,
-			existing_types_cpp.handle if existing_types_cpp is not None else None,
-			options_cpp, len(options), include_dirs_cpp, len(include_dirs),
-			auto_type_source, result_cpp, errors_cpp, error_count
+			self.handle, source, settings._to_core_struct(), result_cpp, errors_cpp, error_count
 		)
 
 		if success:
@@ -741,28 +678,33 @@ class CoreTypeParser(TypeParser):
 
 		return result, errors
 
-
 	def parse_type_string(
-			self, source: str, platform: 'platform.Platform',
-			existing_types: Optional['types.TypeContainerType'] = None
+			self, source: str, *args, **kwargs,
 	) -> Tuple[Optional[Tuple['types.QualifiedNameType', 'types.Type']], List[TypeParserError]]:
+		if len(args) > 0 and isinstance(args[0], TypeParserSettings):
+			settings = args[0]
+			if len(args) != 1 or len(kwargs) != 0:
+				raise TypeError("Invalid arguments passed to parse_type_string(source, settings)")
+		elif 'settings' in kwargs:
+			settings = kwargs['settings']
+			if not isinstance(settings, TypeParserSettings) or len(args) != 0 or len(kwargs) != 1:
+				raise TypeError("Invalid arguments passed to parse_type_string(source, settings)")
+		else:
+			# Legacy style call
+			platform = args[0] if len(args) > 0 else kwargs.get('platform', None)
+			existing_types = args[1] if len(args) > 1 else kwargs.get('existing_types', None)
 
-		existing_types_cpp = None
-		if existing_types is not None:
-			if isinstance(existing_types, (binaryview.BinaryView,)):
-				existing_types_cpp = existing_types.type_container
-			elif isinstance(existing_types, (typecontainer.TypeContainer,)):
-				existing_types_cpp = existing_types
-			else:
-				assert False, "Unexpected type container type"
+			if platform is None:
+				raise TypeError("Invalid arguments passed to parse_type_string(source, platform, existing_types)")
+
+			settings = TypeParserSettings(platform, "string.hpp", existing_types)
 
 		result_cpp = core.BNQualifiedNameAndType()
 		errors_cpp = ctypes.POINTER(core.BNTypeParserError)()
 		error_count = ctypes.c_size_t()
 
 		success = core.BNTypeParserParseTypeString(
-			self.handle, source, platform.handle,
-			existing_types_cpp.handle if existing_types_cpp is not None else None,
+			self.handle, source, settings._to_core_struct(),
 			result_cpp, errors_cpp, error_count
 		)
 

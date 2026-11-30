@@ -1,10 +1,8 @@
 #include "binaryninjaapi.h"
 #include "ffi.h"
-#include <filesystem>
 
 using namespace BinaryNinja;
 using namespace std;
-namespace fs = std::filesystem;
 
 
 BNParsedType ParsedType::ToAPIStruct() const
@@ -146,15 +144,6 @@ void TypeParserSettings::FreeAPIStruct(BNTypeParserSettings* settings)
 }
 
 
-static std::optional<TypeContainer> ExistingTypesFromAPI(BNTypeContainer* existingTypes)
-{
-	if (!existingTypes)
-		return std::nullopt;
-
-	return TypeContainer {BNDuplicateTypeContainer(existingTypes)};
-}
-
-
 TypeParser::TypeParser(const string& name) : m_nameForRegister(name) {}
 
 
@@ -269,41 +258,16 @@ bool TypeParser::GetOptionTextCallback(void* ctxt, BNTypeParserOption option, co
 
 
 bool TypeParser::PreprocessSourceCallback(void* ctxt,
-	const char* source, const char* fileName, BNPlatform* platform,
-	BNTypeContainer* existingTypes,
-	const char* const* options, size_t optionCount,
-	const char* const* includeDirs, size_t includeDirCount,
+	const char* source, const BNTypeParserSettings* settings,
 	char** output, BNTypeParserError** errors, size_t* errorCount
 )
 {
 	TypeParser* parser = (TypeParser*)ctxt;
 
-	vector<string> optionsCpp;
-	optionsCpp.reserve(optionCount);
-	for (size_t i = 0; i < optionCount; i ++)
-	{
-		optionsCpp.push_back(options[i]);
-	}
-
-	vector<string> includeDirsCpp;
-	includeDirsCpp.reserve(includeDirCount);
-	for (size_t i = 0; i < includeDirCount; i ++)
-	{
-		includeDirsCpp.push_back(includeDirs[i]);
-	}
-
 	std::string outputCpp;
 	vector<TypeParserError> errorsCpp;
-	bool success = parser->PreprocessSource(
-		source,
-		fileName,
-		new CorePlatform(BNNewPlatformReference(platform)),
-		ExistingTypesFromAPI(existingTypes),
-		optionsCpp,
-		includeDirsCpp,
-		outputCpp,
-		errorsCpp
-	);
+	auto settingsCpp = TypeParserSettings::FromAPIStruct(settings);
+	bool success = parser->PreprocessSource(source, settingsCpp, outputCpp, errorsCpp);
 
 	if (success)
 	{
@@ -321,43 +285,16 @@ bool TypeParser::PreprocessSourceCallback(void* ctxt,
 
 
 bool TypeParser::ParseTypesFromSourceCallback(void* ctxt,
-	const char* source, const char* fileName, BNPlatform* platform,
-	BNTypeContainer* existingTypes,
-	const char* const* options, size_t optionCount,
-	const char* const* includeDirs, size_t includeDirCount,
-	const char* autoTypeSource, BNTypeParserResult* result,
+	const char* source, const BNTypeParserSettings* settings, BNTypeParserResult* result,
 	BNTypeParserError** errors, size_t* errorCount
 )
 {
 	TypeParser* parser = (TypeParser*)ctxt;
 
-	vector<string> optionsCpp;
-	optionsCpp.reserve(optionCount);
-	for (size_t i = 0; i < optionCount; i ++)
-	{
-		optionsCpp.push_back(options[i]);
-	}
-
-	vector<string> includeDirsCpp;
-	includeDirsCpp.reserve(includeDirCount);
-	for (size_t i = 0; i < includeDirCount; i ++)
-	{
-		includeDirsCpp.push_back(includeDirs[i]);
-	}
-
 	TypeParserResult resultCpp;
 	vector<TypeParserError> errorsCpp;
-	bool success = parser->ParseTypesFromSource(
-		source,
-		fileName,
-		new CorePlatform(BNNewPlatformReference(platform)),
-		ExistingTypesFromAPI(existingTypes),
-		optionsCpp,
-		includeDirsCpp,
-		autoTypeSource,
-		resultCpp,
-		errorsCpp
-	);
+	auto settingsCpp = TypeParserSettings::FromAPIStruct(settings);
+	bool success = parser->ParseTypesFromSource(source, settingsCpp, resultCpp, errorsCpp);
 
 	if (success)
 	{
@@ -371,8 +308,7 @@ bool TypeParser::ParseTypesFromSourceCallback(void* ctxt,
 
 
 bool TypeParser::ParseTypeStringCallback(void* ctxt,
-	const char* source, BNPlatform* platform,
-	BNTypeContainer* existingTypes,
+	const char* source, const BNTypeParserSettings* settings,
 	BNQualifiedNameAndType* result,
 	BNTypeParserError** errors, size_t* errorCount
 )
@@ -381,13 +317,8 @@ bool TypeParser::ParseTypeStringCallback(void* ctxt,
 
 	QualifiedNameAndType resultCpp;
 	vector<TypeParserError> errorsCpp;
-	bool success = parser->ParseTypeString(
-		source,
-		new CorePlatform(BNNewPlatformReference(platform)),
-		ExistingTypesFromAPI(existingTypes),
-		resultCpp,
-		errorsCpp
-	);
+	auto settingsCpp = TypeParserSettings::FromAPIStruct(settings);
+	bool success = parser->ParseTypeString(source, settingsCpp, resultCpp, errorsCpp);
 
 	if (success)
 	{
@@ -426,50 +357,66 @@ void TypeParser::FreeErrorListCallback(void* ctxt, BNTypeParserError* errors, si
 }
 
 
+static bool HasPlatform(Platform* platform, vector<TypeParserError>& errors)
+{
+	if (platform)
+	{
+		return true;
+	}
+	errors.push_back(TypeParserError(FatalSeverity, "No Platform specified. Please pick a platform before trying to parse types."));
+	return false;
+}
+
+
 bool TypeParser::ParseTypesFromSourceFile(const string& fileName, Ref<Platform> platform,
 	std::optional<TypeContainer> existingTypes, const vector<string>& options,
 	const vector<string>& includeDirs, const string& autoTypeSource, TypeParserResult& result,
 	vector<TypeParserError>& errors)
 {
-	if (!fs::is_regular_file(fileName))
+	if (!HasPlatform(platform, errors))
 	{
-		errors.push_back(TypeParserError(FatalSeverity, string("error: argument '") + fileName + "' is not a file"));
+		return false;
+	}
+	TypeParserSettings settings(platform);
+	settings.existingTypes = existingTypes;
+	settings.options = options;
+	settings.includeDirs = includeDirs;
+	settings.autoTypeSource = autoTypeSource;
+	return ParseTypesFromSourceFile(fileName, settings, result, errors);
+}
+
+
+bool TypeParser::ParseTypesFromSourceFile(const string& fileName, const TypeParserSettings& settings,
+	TypeParserResult& result, vector<TypeParserError>& errors)
+{
+	if (!m_object)
+	{
+		errors.push_back(TypeParserError(FatalSeverity, "Type parser must be registered before parsing a file"));
 		return false;
 	}
 
-	// Read file contents, then parse them
-	FILE* fp = fopen(fileName.c_str(), "rb");
-	if (!fp)
+	BNTypeParserResult apiResult;
+	BNTypeParserError* apiErrors;
+	size_t errorCount;
+	auto apiSettings = settings.ToAPIStruct();
+	bool success = BNTypeParserParseTypesFromSourceFile(
+		m_object,
+		fileName.c_str(),
+		&apiSettings,
+		&apiResult,
+		&apiErrors,
+		&errorCount
+	);
+	TypeParserSettings::FreeAPIStruct(&apiSettings);
+	auto parsedErrors = ParseAPIStructList<TypeParserError>(apiErrors, errorCount);
+	errors.insert(errors.end(), parsedErrors.begin(), parsedErrors.end());
+	BNFreeTypeParserErrors(apiErrors, errorCount);
+	if (success)
 	{
-		errors.push_back(TypeParserError(FatalSeverity, string("file '") + fileName + "' not found"));
-		return false;
+		result = TypeParserResult::FromAPIStruct(&apiResult);
 	}
-
-	fseek(fp, 0, SEEK_END);
-	long size = ftell(fp);
-	if(size == -1)
-	{
-		errors.push_back(TypeParserError(FatalSeverity, string("error: unable to open '") + fileName));
-		fclose(fp);
-		return false;
-	}
-	fseek(fp, 0, SEEK_SET);
-
-	char* data = new char[size + 2];
-	if (fread(data, 1, size, fp) != (size_t)size)
-	{
-		errors.push_back(TypeParserError(FatalSeverity, string("error: file '") + fileName + "' could not be read"));
-		delete[] data;
-		fclose(fp);
-		return false;
-	}
-	data[size++] = '\n';
-	data[size] = 0;
-	fclose(fp);
-
-	bool ok = ParseTypesFromSource(data, fileName, platform, existingTypes, options, includeDirs, autoTypeSource, result, errors);
-	delete[] data;
-	return ok;
+	BNFreeTypeParserResult(&apiResult);
+	return success;
 }
 
 
@@ -490,35 +437,17 @@ bool CoreTypeParser::GetOptionText(BNTypeParserOption option, std::string value,
 }
 
 
-bool CoreTypeParser::PreprocessSource(const std::string& source, const std::string& fileName,
-	Ref<Platform> platform, std::optional<TypeContainer> existingTypes,
-	const std::vector<std::string>& options, const std::vector<std::string>& includeDirs,
-	std::string& output, std::vector<TypeParserError>& errors)
+bool CoreTypeParser::PreprocessSource(const string& source, const TypeParserSettings& settings,
+	string& output, vector<TypeParserError>& errors)
 {
-	BNTypeContainer* apiExistingTypes = (existingTypes.has_value() ? existingTypes->GetObject() : nullptr);
-
-	const char** apiOptions = new const char*[options.size()];
-	for (size_t i = 0; i < options.size(); ++i)
-	{
-		apiOptions[i] = options[i].c_str();
-	}
-	const char** apiIncludeDirs = new const char*[includeDirs.size()];
-	for (size_t i = 0; i < includeDirs.size(); ++i)
-	{
-		apiIncludeDirs[i] = includeDirs[i].c_str();
-	}
-
 	char* apiOutput;
 	BNTypeParserError* apiErrors;
 	size_t errorCount;
 
-	auto success = BNTypeParserPreprocessSource(m_object, source.c_str(), fileName.c_str(),
-		platform->GetObject(), apiExistingTypes,
-		apiOptions, options.size(), apiIncludeDirs, includeDirs.size(), &apiOutput,
+	auto apiSettings = settings.ToAPIStruct();
+	auto success = BNTypeParserPreprocessSource(m_object, source.c_str(), &apiSettings, &apiOutput,
 		&apiErrors, &errorCount);
-
-	delete [] apiOptions;
-	delete [] apiIncludeDirs;
+	TypeParserSettings::FreeAPIStruct(&apiSettings);
 
 	auto parsedErrors = ParseAPIStructList<TypeParserError>(apiErrors, errorCount);
 	errors.insert(errors.end(), parsedErrors.begin(), parsedErrors.end());
@@ -535,35 +464,17 @@ bool CoreTypeParser::PreprocessSource(const std::string& source, const std::stri
 }
 
 
-bool CoreTypeParser::ParseTypesFromSource(const std::string& source, const std::string& fileName,
-	Ref<Platform> platform, std::optional<TypeContainer> existingTypes,
-	const std::vector<std::string>& options, const std::vector<std::string>& includeDirs,
-	const std::string& autoTypeSource, TypeParserResult& result, std::vector<TypeParserError>& errors)
+bool CoreTypeParser::ParseTypesFromSource(const string& source, const TypeParserSettings& settings,
+	TypeParserResult& result, vector<TypeParserError>& errors)
 {
-	BNTypeContainer* apiExistingTypes = (existingTypes.has_value() ? existingTypes->GetObject() : nullptr);
-
-	const char** apiOptions = new const char*[options.size()];
-	for (size_t i = 0; i < options.size(); ++i)
-	{
-		apiOptions[i] = options[i].c_str();
-	}
-	const char** apiIncludeDirs = new const char*[includeDirs.size()];
-	for (size_t i = 0; i < includeDirs.size(); ++i)
-	{
-		apiIncludeDirs[i] = includeDirs[i].c_str();
-	}
-
 	BNTypeParserResult apiResult;
 	BNTypeParserError* apiErrors;
 	size_t errorCount;
 
-	auto success = BNTypeParserParseTypesFromSource(m_object, source.c_str(), fileName.c_str(),
-		platform->GetObject(), apiExistingTypes,
-		apiOptions, options.size(), apiIncludeDirs, includeDirs.size(), autoTypeSource.c_str(), &apiResult,
+	auto apiSettings = settings.ToAPIStruct();
+	auto success = BNTypeParserParseTypesFromSource(m_object, source.c_str(), &apiSettings, &apiResult,
 		&apiErrors, &errorCount);
-
-	delete [] apiOptions;
-	delete [] apiIncludeDirs;
+	TypeParserSettings::FreeAPIStruct(&apiSettings);
 
 	auto parsedErrors = ParseAPIStructList<TypeParserError>(apiErrors, errorCount);
 	errors.insert(errors.end(), parsedErrors.begin(), parsedErrors.end());
@@ -582,19 +493,17 @@ bool CoreTypeParser::ParseTypesFromSource(const std::string& source, const std::
 }
 
 
-bool CoreTypeParser::ParseTypeString(const std::string& source, Ref<Platform> platform,
-	std::optional<TypeContainer> existingTypes,
-	QualifiedNameAndType& result, std::vector<TypeParserError>& errors)
+bool CoreTypeParser::ParseTypeString(const string& source, const TypeParserSettings& settings,
+	QualifiedNameAndType& result, vector<TypeParserError>& errors)
 {
-	BNTypeContainer* apiExistingTypes = (existingTypes.has_value() ? existingTypes->GetObject() : nullptr);
-
 	BNQualifiedNameAndType apiResult;
 	BNTypeParserError* apiErrors;
 	size_t errorCount;
 
-	auto success = BNTypeParserParseTypeString(m_object, source.c_str(), platform->GetObject(),
-		apiExistingTypes, &apiResult,
+	auto apiSettings = settings.ToAPIStruct();
+	auto success = BNTypeParserParseTypeString(m_object, source.c_str(), &apiSettings, &apiResult,
 		&apiErrors, &errorCount);
+	TypeParserSettings::FreeAPIStruct(&apiSettings);
 
 	auto parsedErrors = ParseAPIStructList<TypeParserError>(apiErrors, errorCount);
 	errors.insert(errors.end(), parsedErrors.begin(), parsedErrors.end());
@@ -611,4 +520,53 @@ bool CoreTypeParser::ParseTypeString(const std::string& source, Ref<Platform> pl
 	BNFreeQualifiedNameAndType(&apiResult);
 
 	return true;
+}
+
+
+bool TypeParser::PreprocessSource(const string& source, const string& fileName, Ref<Platform> platform,
+	optional<TypeContainer> existingTypes, const vector<string>& options, const vector<string>& includeDirs,
+	string& output, vector<TypeParserError>& errors)
+{
+	if (!HasPlatform(platform, errors))
+	{
+		return false;
+	}
+	TypeParserSettings settings(platform);
+	settings.fileName = fileName;
+	settings.existingTypes = existingTypes;
+	settings.options = options;
+	settings.includeDirs = includeDirs;
+	return PreprocessSource(source, settings, output, errors);
+}
+
+
+bool TypeParser::ParseTypesFromSource(const string& source, const string& fileName, Ref<Platform> platform,
+	optional<TypeContainer> existingTypes, const vector<string>& options, const vector<string>& includeDirs,
+	const string& autoTypeSource, TypeParserResult& result, vector<TypeParserError>& errors)
+{
+	if (!HasPlatform(platform, errors))
+	{
+		return false;
+	}
+	TypeParserSettings settings(platform);
+	settings.fileName = fileName;
+	settings.existingTypes = existingTypes;
+	settings.options = options;
+	settings.includeDirs = includeDirs;
+	settings.autoTypeSource = autoTypeSource;
+	return ParseTypesFromSource(source, settings, result, errors);
+}
+
+
+bool TypeParser::ParseTypeString(const string& source, Ref<Platform> platform, optional<TypeContainer> existingTypes,
+	QualifiedNameAndType& result, vector<TypeParserError>& errors)
+{
+	if (!HasPlatform(platform, errors))
+	{
+		return false;
+	}
+	TypeParserSettings settings(platform);
+	settings.fileName = "string.hpp";
+	settings.existingTypes = existingTypes;
+	return ParseTypeString(source, settings, result, errors);
 }

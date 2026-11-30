@@ -20036,23 +20036,15 @@ namespace BinaryNinja {
 
 		static bool GetOptionTextCallback(void* ctxt, BNTypeParserOption option, const char* value, char** result);
 		static bool PreprocessSourceCallback(void* ctxt,
-			const char* source, const char* fileName, BNPlatform* platform,
-			BNTypeContainer* existingTypes,
-			const char* const* options, size_t optionCount,
-			const char* const* includeDirs, size_t includeDirCount,
+			const char* source, const BNTypeParserSettings* settings,
 			char** output, BNTypeParserError** errors, size_t* errorCount
 		);
 		static bool ParseTypesFromSourceCallback(void* ctxt,
-			const char* source, const char* fileName, BNPlatform* platform,
-			BNTypeContainer* existingTypes,
-			const char* const* options, size_t optionCount,
-			const char* const* includeDirs, size_t includeDirCount,
-			const char* autoTypeSource, BNTypeParserResult* result,
+			const char* source, const BNTypeParserSettings* settings, BNTypeParserResult* result,
 			BNTypeParserError** errors, size_t* errorCount
 		);
 		static bool ParseTypeStringCallback(void* ctxt,
-			const char* source, BNPlatform* platform,
-			BNTypeContainer* existingTypes,
+			const char* source, const BNTypeParserSettings* settings,
 			BNQualifiedNameAndType* result,
 			BNTypeParserError** errors, size_t* errorCount
 		);
@@ -20096,6 +20088,43 @@ namespace BinaryNinja {
 		*/
 		virtual bool GetOptionText(BNTypeParserOption option, std::string value, std::string& result) const;
 
+		/*! Preprocess a block of source using parser settings.
+			\param source Source code to preprocess
+			\param settings Platform, existing types, filename, and parser options
+			\param output Reference into which preprocessed source will be written
+			\param errors Reference into which diagnostics, including warnings, will be written
+			\return True if preprocessing was successful
+		 */
+		virtual bool PreprocessSource(const std::string& source, const TypeParserSettings& settings,
+			std::string& output, std::vector<TypeParserError>& errors) = 0;
+		/*! Parse source into types, variables, and functions using parser settings.
+			\param source Source code to parse
+			\param settings Platform, existing types, filename, parser options, and automatic type source
+			\param result Reference into which parsed declarations will be written
+			\param errors Reference into which diagnostics, including warnings, will be written
+			\return True if parsing was successful
+		 */
+		virtual bool ParseTypesFromSource(const std::string& source, const TypeParserSettings& settings,
+			TypeParserResult& result, std::vector<TypeParserError>& errors) = 0;
+		/*! Parse a single type and name using parser settings.
+			\param source Source code containing the declaration
+			\param settings Platform, existing types, filename, and parser options
+			\param result Reference into which the type and name will be written
+			\param errors Reference into which diagnostics, including warnings, will be written
+			\return True if parsing was successful
+		 */
+		virtual bool ParseTypeString(const std::string& source, const TypeParserSettings& settings,
+			QualifiedNameAndType& result, std::vector<TypeParserError>& errors) = 0;
+		/*! Read and parse a source file using parser settings.
+			\param fileName Path to read and use for diagnostics, overriding the settings filename
+			\param settings Platform, existing types, parser options, and automatic type source
+			\param result Reference into which parsed types, variables, and functions will be written
+			\param errors Reference into which diagnostics, including warnings, will be written
+			\return True if reading and parsing were successful
+		 */
+		bool ParseTypesFromSourceFile(const std::string& fileName, const TypeParserSettings& settings,
+			TypeParserResult& result, std::vector<TypeParserError>& errors);
+
 		/*!
 		    Preprocess a block of source, returning the source that would be parsed
 		    \param source Source code to process
@@ -20108,7 +20137,7 @@ namespace BinaryNinja {
 		    \param errors Reference to a list into which any parse errors will be written
 		    \return True if preprocessing was successful
 		*/
-		virtual bool PreprocessSource(
+		bool PreprocessSource(
 			const std::string& source,
 			const std::string& fileName,
 			Ref<Platform> platform,
@@ -20117,7 +20146,7 @@ namespace BinaryNinja {
 			const std::vector<std::string>& includeDirs,
 			std::string& output,
 			std::vector<TypeParserError>& errors
-		) = 0;
+		);
 
 		/*!
 		    Parse an entire block of source into types, variables, and functions
@@ -20132,7 +20161,7 @@ namespace BinaryNinja {
 		    \param errors Reference to a list into which any parse errors will be written
 		    \return True if parsing was successful
 		*/
-		virtual bool ParseTypesFromSource(
+		bool ParseTypesFromSource(
 			const std::string& source,
 			const std::string& fileName,
 			Ref<Platform> platform,
@@ -20142,7 +20171,7 @@ namespace BinaryNinja {
 			const std::string& autoTypeSource,
 			TypeParserResult& result,
 			std::vector<TypeParserError>& errors
-		) = 0;
+		);
 
 		/*!
 		    Parse an entire source file into types, variables, and functions
@@ -20176,13 +20205,13 @@ namespace BinaryNinja {
 		    \param errors Reference to a list into which any parse errors will be written
 		    \return True if parsing was successful
 		*/
-		virtual bool ParseTypeString(
+		bool ParseTypeString(
 			const std::string& source,
 			Ref<Platform> platform,
 			std::optional<TypeContainer> existingTypes,
 			QualifiedNameAndType& result,
 			std::vector<TypeParserError>& errors
-		) = 0;
+		);
 	};
 
 	/*!
@@ -20196,36 +20225,37 @@ namespace BinaryNinja {
 
 		virtual bool GetOptionText(BNTypeParserOption option, std::string value, std::string& result) const override;
 
-		virtual bool PreprocessSource(
-			const std::string& source,
-			const std::string& fileName,
-			Ref<Platform> platform,
-			std::optional<TypeContainer> existingTypes,
-			const std::vector<std::string>& options,
-			const std::vector<std::string>& includeDirs,
-			std::string& output,
-			std::vector<TypeParserError>& errors
-		) override;
+		/*! Preprocess source with the registered core parser.
+			\param source Source code to preprocess
+			\param settings Platform, existing types, filename, and parser options
+			\param output Reference into which preprocessed source will be written
+			\param errors Reference into which diagnostics, including warnings, will be written
+			\return True if preprocessing was successful
+		 */
+		virtual bool PreprocessSource(const std::string& source, const TypeParserSettings& settings,
+			std::string& output, std::vector<TypeParserError>& errors) override;
+		/*! Parse source with the registered core parser.
+			\param source Source code to parse
+			\param settings Platform, existing types, filename, parser options, and automatic type source
+			\param result Reference into which parsed types, variables, and functions will be written
+			\param errors Reference into which diagnostics, including warnings, will be written
+			\return True if parsing was successful
+		 */
+		virtual bool ParseTypesFromSource(const std::string& source, const TypeParserSettings& settings,
+			TypeParserResult& result, std::vector<TypeParserError>& errors) override;
+		/*! Parse a single type and name with the registered core parser.
+			\param source Source code containing the declaration
+			\param settings Platform, existing types, filename, and parser options
+			\param result Reference into which the type and name will be written
+			\param errors Reference into which diagnostics, including warnings, will be written
+			\return True if parsing was successful
+		 */
+		virtual bool ParseTypeString(const std::string& source, const TypeParserSettings& settings,
+			QualifiedNameAndType& result, std::vector<TypeParserError>& errors) override;
 
-		virtual bool ParseTypesFromSource(
-			const std::string& source,
-			const std::string& fileName,
-			Ref<Platform> platform,
-			std::optional<TypeContainer> existingTypes,
-			const std::vector<std::string>& options,
-			const std::vector<std::string>& includeDirs,
-			const std::string& autoTypeSource,
-			TypeParserResult& result,
-			std::vector<TypeParserError>& errors
-		) override;
-
-		virtual bool ParseTypeString(
-			const std::string& source,
-			Ref<Platform> platform,
-			std::optional<TypeContainer> existingTypes,
-			QualifiedNameAndType& result,
-			std::vector<TypeParserError>& errors
-		) override;
+		using TypeParser::PreprocessSource;
+		using TypeParser::ParseTypesFromSource;
+		using TypeParser::ParseTypeString;
 	};
 
 	/*!

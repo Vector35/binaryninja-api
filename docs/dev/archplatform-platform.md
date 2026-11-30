@@ -207,16 +207,12 @@ Then, we parse all the headers:
 
 ```python
 for group in HEADERS:
+    settings = TypeParserSettings(p, existing_types=tl.type_container, options=group["args"])
     for file in group["files"]:
+        settings.file_name = file
         with open(file, "r") as f:
             source = f.read()
-        parse, errors = TypeParser.default.parse_types_from_source(
-            source,
-            file,
-            p,
-            tl.type_container,
-            group["args"]
-        )
+        parse, errors = TypeParser.default.parse_types_from_source(source, settings)
         if parse is None:
             print(f"Errors in {file}: {errors}")
         else:

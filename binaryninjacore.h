@@ -3473,6 +3473,19 @@ extern "C"
 		void (*addAction)(void* ctxt, BNMainThreadAction* action);
 	} BNMainThreadCallbacks;
 
+	typedef struct BNTypeParserSettings
+	{
+		BNPlatform* platform;
+		char* fileName;
+		BNTypeContainer* existingTypes;
+		char** options;
+		size_t optionCount;
+		char** includeDirs;
+		size_t includeDirCount;
+		char* autoTypeSource;
+		bool importDependencies;
+	} BNTypeParserSettings;
+
 	// Core lends every handle it passes to these callbacks. `platform` is never null.
 	// `existingTypes` is null when there are no existing types. `options` and `includeDirs`
 	// may be null when their count is zero. A callback that returns true owns its output until

@@ -41,6 +41,100 @@ from .log import log_error_for_exception
 from .enums import TypeParserErrorSeverity, TypeParserOption
 
 
+class TypeParserSettings:
+	"""Context and options for preprocessing source or parsing type declarations.
+
+	Direct :class:`TypeParser` calls use the supplied platform and optional ``existing_types``.
+	Omitting the platform at construction selects the native type parser's standalone platform.
+	Parsing through a view, platform, or type container uses that receiver's platform
+	and type context. Each call passes a snapshot of the settings to the parser.
+
+	In a parser callback, treat settings as read-only and valid only until the callback
+	returns. Copy individual values such as ``file_name`` or ``options`` if needed later.
+	The owner of ``existing_types`` must outlive its use. Keeping a reference to settings
+	does not extend the lifetime of a view's temporary type container.
+
+	:param platform: Target platform for parsing.
+	:param file_name: Source name for diagnostics when parsing in-memory text.
+	:param existing_types: View or type container used to resolve existing type names.
+	:param options: Command-line arguments passed to the parser.
+	:param include_dirs: Header search directories in search order.
+	:param auto_type_source: Source identifier for automatically generated types.
+	:param import_dependencies: Import type library and type archive dependencies during view-backed parsing.
+	"""
+
+	def __init__(
+			self, platform: Optional['platform.Platform'] = None, file_name: str = "input.hpp",
+			existing_types: Optional['types.TypeContainerType'] = None,
+			options: Optional[List[str]] = None, include_dirs: Optional[List[str]] = None,
+			auto_type_source: str = "", import_dependencies: bool = True,
+	):
+		self.platform = platform if platform is not None else self._native_platform()
+		self.file_name = file_name
+		self.existing_types = existing_types
+		self.options = list(options or [])
+		self.include_dirs = list(include_dirs or [])
+		self.auto_type_source = auto_type_source
+		self.import_dependencies = import_dependencies
+
+	@staticmethod
+	def _native_platform() -> 'platform.Platform':
+		arch = core.BNGetNativeTypeParserArchitecture()
+		return platform.CorePlatform._from_cache(core.BNGetArchitectureStandalonePlatform(arch))
+
+	@property
+	def platform(self) -> 'platform.Platform':
+		"""Target platform used to interpret type declarations."""
+		return self._platform
+
+	@platform.setter
+	def platform(self, value: 'platform.Platform') -> None:
+		if value is None:
+			raise AttributeError("A type parser platform is required")
+		self._platform = value
+
+	@property
+	def existing_types(self) -> Optional['typecontainer.TypeContainer']:
+		"""Container used to resolve existing type names, or None if no container is set."""
+		return self._existing_types
+
+	@existing_types.setter
+	def existing_types(self, value: Optional['types.TypeContainerType']) -> None:
+		owner = value
+		if isinstance(value, binaryview.BinaryView):
+			value = value.type_container
+		if value is not None and not isinstance(value, typecontainer.TypeContainer):
+			raise TypeError("Unexpected type container type")
+		self._existing_types = value
+		self._existing_types_owner = owner
+
+	def _to_core_struct(self) -> core.BNTypeParserSettings:
+		settings = core.BNTypeParserSettings()
+		settings.platform = self.platform.handle
+		settings.fileName = self.file_name
+		settings.existingTypes = self.existing_types.handle if self.existing_types is not None else None
+		settings.options = (ctypes.c_char_p * len(self.options))(*(core.cstr(s) for s in self.options))
+		settings.optionCount = len(self.options)
+		settings.includeDirs = (ctypes.c_char_p * len(self.include_dirs))(*(core.cstr(s) for s in self.include_dirs))
+		settings.includeDirCount = len(self.include_dirs)
+		settings.autoTypeSource = self.auto_type_source
+		settings.importDependencies = self.import_dependencies
+		return settings
+
+	@classmethod
+	def _from_core_struct(cls, settings: core.BNTypeParserSettings) -> 'TypeParserSettings':
+		return cls(
+			platform.CorePlatform._from_cache(core.BNNewPlatformReference(settings.platform)),
+			settings.fileName,
+			typecontainer.TypeContainer(handle=core.BNDuplicateTypeContainer(settings.existingTypes))
+			if settings.existingTypes else None,
+			[core.pyNativeStr(settings.options[i]) for i in range(settings.optionCount)],
+			[core.pyNativeStr(settings.includeDirs[i]) for i in range(settings.includeDirCount)],
+			settings.autoTypeSource,
+			settings.importDependencies,
+		)
+
+
 @dataclasses.dataclass(frozen=True)
 class QualifiedNameTypeAndId:
 	name: 'types.QualifiedNameType'

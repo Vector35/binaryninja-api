@@ -93,6 +93,59 @@ void TypeParserError::FreeAPIStruct(BNTypeParserError* object)
 }
 
 
+TypeParserSettings::TypeParserSettings(Ref<Platform> platform): platform(platform)
+{
+	if (!platform)
+	{
+		this->platform = new CorePlatform(BNGetArchitectureStandalonePlatform(BNGetNativeTypeParserArchitecture()));
+	}
+}
+
+
+TypeParserSettings TypeParserSettings::FromAPIStruct(const BNTypeParserSettings* settings)
+{
+	if (!settings)
+	{
+		return TypeParserSettings();
+	}
+
+	TypeParserSettings result(settings->platform ? new CorePlatform(BNNewPlatformReference(settings->platform)) : nullptr);
+	result.fileName = settings->fileName ? settings->fileName : "input.hpp";
+	if (settings->existingTypes)
+	{
+		result.existingTypes.emplace(BNDuplicateTypeContainer(settings->existingTypes));
+	}
+	result.options = ParseStringList(settings->options, settings->optionCount);
+	result.includeDirs = ParseStringList(settings->includeDirs, settings->includeDirCount);
+	result.autoTypeSource = settings->autoTypeSource ? settings->autoTypeSource : "";
+	result.importDependencies = settings->importDependencies;
+	return result;
+}
+
+
+BNTypeParserSettings TypeParserSettings::ToAPIStruct() const
+{
+	BNTypeParserSettings result;
+	result.platform = platform ? platform->GetObject() : nullptr;
+	result.fileName = AllocApiString(fileName);
+	result.existingTypes = existingTypes.has_value() ? existingTypes->GetObject() : nullptr;
+	result.options = AllocApiStringList(options, &result.optionCount);
+	result.includeDirs = AllocApiStringList(includeDirs, &result.includeDirCount);
+	result.autoTypeSource = AllocApiString(autoTypeSource);
+	result.importDependencies = importDependencies;
+	return result;
+}
+
+
+void TypeParserSettings::FreeAPIStruct(BNTypeParserSettings* settings)
+{
+	FreeApiString(settings->fileName);
+	FreeApiStringList(settings->options, settings->optionCount);
+	FreeApiStringList(settings->includeDirs, settings->includeDirCount);
+	FreeApiString(settings->autoTypeSource);
+}
+
+
 static std::optional<TypeContainer> ExistingTypesFromAPI(BNTypeContainer* existingTypes)
 {
 	if (!existingTypes)

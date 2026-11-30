@@ -60,7 +60,7 @@ pub use enumeration::{Enumeration, EnumerationBuilder, EnumerationMember};
 pub use library::{NamedTypeDeclaration, TypeLibrary};
 pub use parser::{
     format_parse_errors, CoreTypeParser, ParsedType, TypeParser, TypeParserError, TypeParserErrorSeverity,
-    TypeParserResult,
+    TypeParserResult, TypeParserSettings,
 };
 pub use printer::{CoreTypePrinter, TypePrinter};
 pub use structure::{

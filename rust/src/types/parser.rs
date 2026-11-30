@@ -14,6 +14,95 @@ use crate::types::{QualifiedName, QualifiedNameAndType, Type, TypeContainer};
 pub type TypeParserErrorSeverity = BNTypeParserErrorSeverity;
 pub type TypeParserOption = BNTypeParserOption;
 
+/// Context for parsing and preprocessing source.
+///
+/// Parser callbacks borrow settings only until they return. Copy individual
+/// values needed later. A view may supply a temporary type container whose
+/// lifetime is not extended by copying the settings.
+#[derive(Clone)]
+pub struct TypeParserSettings {
+    pub platform: Ref<Platform>,
+    pub file_name: String,
+    pub existing_types: Option<TypeContainer>,
+    pub options: Vec<String>,
+    pub include_dirs: Vec<PathBuf>,
+    pub auto_type_source: String,
+    pub import_dependencies: bool,
+}
+
+impl Default for TypeParserSettings {
+    fn default() -> Self {
+        let platform = unsafe {
+            Platform::ref_from_raw(BNGetArchitectureStandalonePlatform(
+                BNGetNativeTypeParserArchitecture(),
+            ))
+        };
+        Self::new(&platform)
+    }
+}
+
+impl TypeParserSettings {
+    pub fn new(platform: &Platform) -> Self {
+        Self {
+            platform: platform.to_owned(),
+            file_name: "input.hpp".into(),
+            existing_types: None,
+            options: Vec::new(),
+            include_dirs: Vec::new(),
+            auto_type_source: String::new(),
+            import_dependencies: true,
+        }
+    }
+
+    // The arrays and their strings must outlive the entire FFI call.
+    pub(crate) fn with_api_object<R>(&self, f: impl FnOnce(&BNTypeParserSettings) -> R) -> R {
+        let file_name = self.file_name.as_str().to_cstr();
+        let auto_type_source = self.auto_type_source.as_str().to_cstr();
+        let options: Vec<_> = self.options.iter().map(|s| s.to_cstr()).collect();
+        let include_dirs: Vec<_> = self
+            .include_dirs
+            .iter()
+            .map(|p| p.as_path().to_cstr())
+            .collect();
+        let mut option_ptrs: Vec<_> = options.iter().map(|s| s.as_ptr().cast_mut()).collect();
+        let mut dir_ptrs: Vec<_> = include_dirs.iter().map(|s| s.as_ptr().cast_mut()).collect();
+        f(&BNTypeParserSettings {
+            platform: self.platform.handle,
+            fileName: file_name.as_ptr().cast_mut(),
+            existingTypes: self
+                .existing_types
+                .as_ref()
+                .map_or(std::ptr::null_mut(), |t| t.handle.as_ptr()),
+            options: option_ptrs.as_mut_ptr(),
+            optionCount: option_ptrs.len(),
+            includeDirs: dir_ptrs.as_mut_ptr(),
+            includeDirCount: dir_ptrs.len(),
+            autoTypeSource: auto_type_source.as_ptr().cast_mut(),
+            importDependencies: self.import_dependencies,
+        })
+    }
+
+    unsafe fn from_api_object(settings: &BNTypeParserSettings) -> Self {
+        let options = slice_from_raw_parts(settings.options, settings.optionCount);
+        let include_dirs = slice_from_raw_parts(settings.includeDirs, settings.includeDirCount);
+        Self {
+            platform: Platform::ref_from_raw(BNNewPlatformReference(settings.platform)),
+            file_name: raw_to_string(settings.fileName).unwrap(),
+            existing_types: NonNull::new(settings.existingTypes).map(|container| {
+                let handle = BNDuplicateTypeContainer(container.as_ptr());
+                TypeContainer::from_raw(NonNull::new(handle).unwrap())
+            }),
+            options: options.iter().map(|&s| raw_to_string(s).unwrap()).collect(),
+            include_dirs: include_dirs
+                .iter()
+                .map(|&s| PathBuf::from(raw_to_string(s).unwrap()))
+                .collect(),
+            auto_type_source: raw_to_string(settings.autoTypeSource).unwrap(),
+            import_dependencies: settings.importDependencies,
+        }
+    }
+}
+
 /// Register a custom parser with the API
 ///
 /// Core calls the parser from any thread, so it must be [`Sync`].

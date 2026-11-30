@@ -620,6 +620,7 @@ namespace BinaryNinja {
 	class Architecture;
 	class BackgroundTask;
 	class Platform;
+	struct TypeParserSettings;
 	class Settings;
 	class Workflow;
 	class Type;
@@ -22986,6 +22987,36 @@ namespace BinaryNinja {
 			TypeParserResult& result,
 			std::vector<TypeParserError>& errors
 		);
+	};
+
+	/*! Settings for type parsing and preprocessing. An omitted or null platform
+	    selects the native type parser's standalone platform. The existing type container's owner must
+	    outlive its use.
+
+	    Parser callbacks borrow settings only until they return. Copy any values needed later.
+	    Retaining settings does not keep a view's temporary type container alive.
+	*/
+	struct TypeParserSettings
+	{
+		Ref<Platform> platform;
+		/*! Source name used for diagnostics when parsing in-memory text. */
+		std::string fileName = "input.hpp";
+		/*! Optional context for resolving existing type names. */
+		std::optional<TypeContainer> existingTypes;
+		/*! Command-line arguments passed to the parser. */
+		std::vector<std::string> options;
+		/*! Header search directories in search order. */
+		std::vector<std::string> includeDirs;
+		/*! Source identifier for automatically generated types. */
+		std::string autoTypeSource;
+		/*! Import type library and type archive dependencies during view-backed parsing. */
+		bool importDependencies = true;
+
+		explicit TypeParserSettings(Ref<Platform> platform = nullptr);
+		static TypeParserSettings FromAPIStruct(const BNTypeParserSettings* settings);
+		/*! FreeAPIStruct releases the copied strings and lists. The platform and existing type container are borrowed. */
+		BNTypeParserSettings ToAPIStruct() const;
+		static void FreeAPIStruct(BNTypeParserSettings* settings);
 	};
 
 	/*!

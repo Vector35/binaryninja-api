@@ -3,7 +3,7 @@ use binaryninja::platform::Platform;
 use binaryninja::types::parser::{register_type_parser, ParsedType, TypeParserOption};
 use binaryninja::types::{
     CoreTypeParser, QualifiedNameAndType, Type, TypeContainer, TypeParser, TypeParserError,
-    TypeParserResult,
+    TypeParserResult, TypeParserSettings,
 };
 use binaryninjacore_sys::BNTypeParserErrorSeverity::ErrorSeverity;
 use std::path::PathBuf;
@@ -338,4 +338,45 @@ fn test_custom_parser_error() {
             "",
         )
         .expect_err("Parsing should fail!");
+}
+
+#[test]
+fn test_settings_properties() {
+    let _session = Session::new().expect("Failed to initialize session");
+    let platform = Platform::by_name("windows-x86_64").unwrap();
+    let container = platform.type_container();
+    let mut settings = TypeParserSettings::new(&platform);
+    assert_eq!(settings.platform.name(), "windows-x86_64");
+    assert!(settings.existing_types.is_none());
+    assert!(settings.options.is_empty());
+    assert!(settings.import_dependencies);
+    settings.import_dependencies = false;
+    settings.existing_types = Some(container.clone());
+    settings.file_name = "settings.hpp".into();
+    settings.options = vec!["-DVALUE=42".into()];
+    settings.include_dirs = vec![PathBuf::from("/headers/with spaces")];
+    settings.auto_type_source = "settings-test".into();
+    assert_eq!(settings.file_name, "settings.hpp");
+    assert!(settings.existing_types.is_some());
+    assert_eq!(settings.options, vec!["-DVALUE=42"]);
+    assert_eq!(
+        settings.include_dirs,
+        vec![PathBuf::from("/headers/with spaces")]
+    );
+    assert_eq!(settings.auto_type_source, "settings-test");
+    assert!(!settings.import_dependencies);
+    let mut copy = settings.clone();
+    copy.file_name = "changed.hpp".into();
+    copy.options.clear();
+    assert_eq!(settings.file_name, "settings.hpp");
+    assert_eq!(settings.options, vec!["-DVALUE=42"]);
+    let other_platform = Platform::by_name("windows-x86").unwrap();
+    settings.platform = other_platform.clone();
+    settings.existing_types = None;
+    settings.options = vec![];
+    settings.include_dirs = vec![];
+    assert_eq!(settings.platform.name(), "windows-x86");
+    assert!(settings.existing_types.is_none());
+    assert!(settings.options.is_empty());
+    assert!(settings.include_dirs.is_empty());
 }

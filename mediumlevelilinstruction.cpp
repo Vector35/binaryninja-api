@@ -98,6 +98,7 @@ static constexpr std::array s_operandTypeForUsage = {
 	OperandUsageType{ConstraintMediumLevelOperandUsage, ConstraintMediumLevelOperand},
 	OperandUsageType{ForceVersionReasonMediumLevelOperandUsage, ForceVersionReasonMediumLevelOperand},
 	OperandUsageType{DiscriminatorMediumLevelOperandUsage, IntegerMediumLevelOperand},
+	OperandUsageType{ImmediateMediumLevelOperandUsage, IntegerMediumLevelOperand},
 };
 
 static_assert(std::is_sorted(s_operandTypeForUsage.begin(), s_operandTypeForUsage.end()),
@@ -115,10 +116,13 @@ struct MediumLevelILOperationTraits
 {
 	using ILOperation = BNMediumLevelILOperation;
 	using OperandUsage = MediumLevelILOperandUsage;
-	static constexpr size_t MaxOperands = 6;
+	static constexpr size_t MaxOperands = 7;
 
-	static constexpr uint8_t GetOperandIndexAdvance(OperandUsage usage, size_t operandIndex)
+	static constexpr uint8_t GetOperandIndexAdvance(OperandUsage usage, size_t operandIndex, uint8_t slot)
 	{
+		if (usage == DiscriminatorMediumLevelOperandUsage && slot == 4)
+			return 0;
+
 		switch (usage)
 		{
 		case PartialSSAVariableSourceMediumLevelOperandUsage:
@@ -153,7 +157,7 @@ struct MediumLevelILOperationTraits
 };
 
 using OperandUsage = detail::ILInstructionOperandUsage<MediumLevelILOperationTraits>;
-static_assert(sizeof(OperandUsage) == 14);
+static_assert(sizeof(OperandUsage) == 16);
 
 
 static constexpr std::array s_instructionOperandUsage = {
@@ -317,10 +321,10 @@ static constexpr std::array s_instructionOperandUsage = {
 	OperandUsage{MLIL_MINU, {LeftExprMediumLevelOperandUsage, RightExprMediumLevelOperandUsage}},
 	OperandUsage{MLIL_MAXU, {LeftExprMediumLevelOperandUsage, RightExprMediumLevelOperandUsage}},
 	OperandUsage{MLIL_ABS, {SourceExprMediumLevelOperandUsage}},
-	OperandUsage{MLIL_EXCEPTION, {OutputExprsMediumLevelOperandUsage, ParameterExprsMediumLevelOperandUsage, DiscriminatorMediumLevelOperandUsage}},
-	OperandUsage{MLIL_EXCEPTION_SSA, {OutputExprsSubExprMediumLevelOperandUsage, OutputSSAMemoryVersionMediumLevelOperandUsage, ParameterExprsMediumLevelOperandUsage, SourceMemoryVersionMediumLevelOperandUsage, DiscriminatorMediumLevelOperandUsage}},
-	OperandUsage{MLIL_EXCEPTION_UNTYPED, {OutputExprsMediumLevelOperandUsage, UntypedParameterExprsMediumLevelOperandUsage, StackExprMediumLevelOperandUsage, DiscriminatorMediumLevelOperandUsage}},
-	OperandUsage{MLIL_EXCEPTION_UNTYPED_SSA, {OutputExprsSubExprMediumLevelOperandUsage, OutputSSAMemoryVersionMediumLevelOperandUsage, UntypedParameterSSAExprsMediumLevelOperandUsage, ParameterSSAMemoryVersionMediumLevelOperandUsage, StackExprMediumLevelOperandUsage, DiscriminatorMediumLevelOperandUsage}},
+	OperandUsage{MLIL_EXCEPTION, {OutputExprsMediumLevelOperandUsage, ParameterExprsMediumLevelOperandUsage, DiscriminatorMediumLevelOperandUsage, ImmediateMediumLevelOperandUsage}},
+	OperandUsage{MLIL_EXCEPTION_SSA, {OutputExprsSubExprMediumLevelOperandUsage, OutputSSAMemoryVersionMediumLevelOperandUsage, ParameterExprsMediumLevelOperandUsage, SourceMemoryVersionMediumLevelOperandUsage, DiscriminatorMediumLevelOperandUsage, ImmediateMediumLevelOperandUsage}},
+	OperandUsage{MLIL_EXCEPTION_UNTYPED, {OutputExprsMediumLevelOperandUsage, UntypedParameterExprsMediumLevelOperandUsage, StackExprMediumLevelOperandUsage, DiscriminatorMediumLevelOperandUsage, ImmediateMediumLevelOperandUsage}},
+	OperandUsage{MLIL_EXCEPTION_UNTYPED_SSA, {OutputExprsSubExprMediumLevelOperandUsage, OutputSSAMemoryVersionMediumLevelOperandUsage, UntypedParameterSSAExprsMediumLevelOperandUsage, ParameterSSAMemoryVersionMediumLevelOperandUsage, StackExprMediumLevelOperandUsage, DiscriminatorMediumLevelOperandUsage, ImmediateMediumLevelOperandUsage}},
 };
 
 VALIDATE_INSTRUCTION_ORDER(s_instructionOperandUsage);
@@ -725,6 +729,10 @@ uint64_t MediumLevelILOperand::GetInteger() const
 {
 	if (m_type != IntegerMediumLevelOperand)
 		throw MediumLevelILInstructionAccessException();
+	if (m_usage == DiscriminatorMediumLevelOperandUsage)
+		return m_instr.GetDiscriminator();
+	if (m_usage == ImmediateMediumLevelOperandUsage)
+		return m_instr.GetImmediate();
 	return m_instr.GetRawOperandAsInteger(m_operandIndex);
 }
 
@@ -1833,7 +1841,7 @@ ExprId MediumLevelILInstruction::CopyTo(MediumLevelILFunction* dest,
 			output.push_back(subExprHandler(i));
 		for (auto i : GetParameterExprs<MLIL_EXCEPTION>())
 			params.push_back(subExprHandler(i));
-		return dest->Exception(output, params, GetDiscriminator(), loc);
+		return dest->Exception(output, params, GetDiscriminator(), GetImmediate(), loc);
 	case MLIL_SYSCALL_UNTYPED:
 		for (auto i : GetOutputExprs<MLIL_SYSCALL_UNTYPED>())
 			output.push_back(subExprHandler(i));
@@ -1848,7 +1856,7 @@ ExprId MediumLevelILInstruction::CopyTo(MediumLevelILFunction* dest,
 		for (auto i : GetParameterExprs<MLIL_EXCEPTION_UNTYPED>())
 			params.push_back(subExprHandler(i));
 		return dest->ExceptionUntyped(output,
-		    params, subExprHandler(GetStackExpr<MLIL_EXCEPTION_UNTYPED>()), GetDiscriminator(), loc);
+		    params, subExprHandler(GetStackExpr<MLIL_EXCEPTION_UNTYPED>()), GetDiscriminator(), GetImmediate(), loc);
 	case MLIL_SYSCALL_SSA:
 		for (auto i : GetOutputExprs<MLIL_SYSCALL_SSA>())
 			output.push_back(subExprHandler(i));
@@ -1863,7 +1871,7 @@ ExprId MediumLevelILInstruction::CopyTo(MediumLevelILFunction* dest,
 		for (auto i : GetParameterExprs<MLIL_EXCEPTION_SSA>())
 			params.push_back(subExprHandler(i));
 		return dest->ExceptionSSA(output, params,
-		    GetDestMemoryVersion<MLIL_EXCEPTION_SSA>(), GetSourceMemoryVersion<MLIL_EXCEPTION_SSA>(), GetDiscriminator(), loc);
+		    GetDestMemoryVersion<MLIL_EXCEPTION_SSA>(), GetSourceMemoryVersion<MLIL_EXCEPTION_SSA>(), GetDiscriminator(), GetImmediate(), loc);
 	case MLIL_SYSCALL_UNTYPED_SSA:
 		for (auto i : GetOutputExprs<MLIL_SYSCALL_UNTYPED_SSA>())
 			output.push_back(subExprHandler(i));
@@ -1882,7 +1890,7 @@ ExprId MediumLevelILInstruction::CopyTo(MediumLevelILFunction* dest,
 		return dest->ExceptionUntypedSSA(output,
 		    params, GetDestMemoryVersion<MLIL_EXCEPTION_UNTYPED_SSA>(),
 		    GetSourceMemoryVersion<MLIL_EXCEPTION_UNTYPED_SSA>(),
-		    subExprHandler(GetStackExpr<MLIL_EXCEPTION_UNTYPED_SSA>()), GetDiscriminator(), loc);
+		    subExprHandler(GetStackExpr<MLIL_EXCEPTION_UNTYPED_SSA>()), GetDiscriminator(), GetImmediate(), loc);
 	case MLIL_TAILCALL:
 		for (auto i : GetOutputExprs<MLIL_TAILCALL>())
 			output.push_back(subExprHandler(i));
@@ -2332,12 +2340,37 @@ int64_t MediumLevelILInstruction::GetVector() const
 	throw MediumLevelILInstructionAccessException();
 }
 
+uint64_t MediumLevelILInstructionBase::GetIndirectExceptionOperand(size_t slot, size_t word) const
+{
+	if (attributes & ILHasExceptionOperandPair)
+		return MediumLevelILIntegerList(function, operands[slot], 2)[word];
+	return word == 0 ? operands[slot] : 0;
+}
+
+
 uint64_t MediumLevelILInstruction::GetDiscriminator() const
 {
-	size_t operandIndex;
-	if (GetOperandIndexForUsage(DiscriminatorMediumLevelOperandUsage, operandIndex))
-		return GetRawOperandAsInteger(operandIndex);
-	throw MediumLevelILInstructionAccessException();
+	switch (operation)
+	{
+	case MLIL_EXCEPTION: return GetDiscriminator<MLIL_EXCEPTION>();
+	case MLIL_EXCEPTION_SSA: return GetDiscriminator<MLIL_EXCEPTION_SSA>();
+	case MLIL_EXCEPTION_UNTYPED: return GetDiscriminator<MLIL_EXCEPTION_UNTYPED>();
+	case MLIL_EXCEPTION_UNTYPED_SSA: return GetDiscriminator<MLIL_EXCEPTION_UNTYPED_SSA>();
+	default: throw MediumLevelILInstructionAccessException();
+	}
+}
+
+
+uint64_t MediumLevelILInstruction::GetImmediate() const
+{
+	switch (operation)
+	{
+	case MLIL_EXCEPTION: return GetImmediate<MLIL_EXCEPTION>();
+	case MLIL_EXCEPTION_SSA: return GetImmediate<MLIL_EXCEPTION_SSA>();
+	case MLIL_EXCEPTION_UNTYPED: return GetImmediate<MLIL_EXCEPTION_UNTYPED>();
+	case MLIL_EXCEPTION_UNTYPED_SSA: return GetImmediate<MLIL_EXCEPTION_UNTYPED_SSA>();
+	default: throw MediumLevelILInstructionAccessException();
+	}
 }
 
 
@@ -3151,8 +3184,18 @@ ExprId MediumLevelILFunction::Syscall(
 ExprId MediumLevelILFunction::Exception(
     const vector<ExprId>& output, const vector<ExprId>& params, uint64_t discriminator, const ILSourceLocation& loc)
 {
-	return AddExprWithLocation(
+	return Exception(output, params, discriminator, 0, loc);
+}
+
+
+ExprId MediumLevelILFunction::Exception(
+    const vector<ExprId>& output, const vector<ExprId>& params, uint64_t discriminator, uint64_t immediate, const ILSourceLocation& loc)
+{
+	auto expr = AddExprWithLocation(
 	    MLIL_EXCEPTION, loc, 0, output.size(), AddOperandList(output), params.size(), AddOperandList(params), discriminator);
+	if (immediate)
+		SetExceptionOperands(expr, discriminator, immediate);
+	return expr;
 }
 
 
@@ -3169,9 +3212,19 @@ ExprId MediumLevelILFunction::SyscallUntyped(
 ExprId MediumLevelILFunction::ExceptionUntyped(
     const vector<ExprId>& output, const vector<ExprId>& params, ExprId stack, uint64_t discriminator, const ILSourceLocation& loc)
 {
-	return AddExprWithLocation(MLIL_EXCEPTION_UNTYPED, loc, 0,
+	return ExceptionUntyped(output, params, stack, discriminator, 0, loc);
+}
+
+
+ExprId MediumLevelILFunction::ExceptionUntyped(
+    const vector<ExprId>& output, const vector<ExprId>& params, ExprId stack, uint64_t discriminator, uint64_t immediate, const ILSourceLocation& loc)
+{
+	auto expr = AddExprWithLocation(MLIL_EXCEPTION_UNTYPED, loc, 0,
 	    output.size(), AddOperandList(output),
 	    AddExprWithLocation(MLIL_CALL_PARAM, loc, 0, params.size(), AddOperandList(params)), stack, discriminator);
+	if (immediate)
+		SetExceptionOperands(expr, discriminator, immediate);
+	return expr;
 }
 
 
@@ -3224,9 +3277,19 @@ ExprId MediumLevelILFunction::SyscallSSA(const vector<ExprId>& output, const vec
 ExprId MediumLevelILFunction::ExceptionSSA(const vector<ExprId>& output, const vector<ExprId>& params,
     size_t newMemVersion, size_t prevMemVersion, uint64_t discriminator, const ILSourceLocation& loc)
 {
-	return AddExprWithLocation(MLIL_EXCEPTION_SSA, loc, 0,
+	return ExceptionSSA(output, params, newMemVersion, prevMemVersion, discriminator, 0, loc);
+}
+
+
+ExprId MediumLevelILFunction::ExceptionSSA(const vector<ExprId>& output, const vector<ExprId>& params,
+    size_t newMemVersion, size_t prevMemVersion, uint64_t discriminator, uint64_t immediate, const ILSourceLocation& loc)
+{
+	auto expr = AddExprWithLocation(MLIL_EXCEPTION_SSA, loc, 0,
 	    AddExprWithLocation(MLIL_CALL_OUTPUT_SSA, loc, 0, newMemVersion, output.size(), AddOperandList(output)),
 	    params.size(), AddOperandList(params), prevMemVersion, discriminator);
+	if (immediate)
+		SetExceptionOperands(expr, discriminator, immediate);
+	return expr;
 }
 
 
@@ -3244,10 +3307,17 @@ ExprId MediumLevelILFunction::SyscallUntypedSSA(const vector<ExprId>& output, co
 ExprId MediumLevelILFunction::ExceptionUntypedSSA(const vector<ExprId>& output, const vector<ExprId>& params,
     size_t newMemVersion, size_t prevMemVersion, ExprId stack, uint64_t discriminator, const ILSourceLocation& loc)
 {
+	return ExceptionUntypedSSA(output, params, newMemVersion, prevMemVersion, stack, discriminator, 0, loc);
+}
+
+
+ExprId MediumLevelILFunction::ExceptionUntypedSSA(const vector<ExprId>& output, const vector<ExprId>& params,
+    size_t newMemVersion, size_t prevMemVersion, ExprId stack, uint64_t discriminator, uint64_t immediate, const ILSourceLocation& loc)
+{
 	return AddExprWithLocation(MLIL_EXCEPTION_UNTYPED_SSA, loc, 0,
 	    AddExprWithLocation(MLIL_CALL_OUTPUT_SSA, loc, 0, newMemVersion, output.size(), AddOperandList(output)),
 	    AddExprWithLocation(MLIL_CALL_PARAM_SSA, loc, 0, prevMemVersion, params.size(), AddOperandList(params)),
-	    stack, discriminator);
+	    stack, discriminator, immediate);
 }
 
 

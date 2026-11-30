@@ -57,6 +57,7 @@ pub struct SystemCallContext {
     pub service_lookup: bool,
     pub explicitly_selected_convention: bool,
     pub forward_arguments: bool,
+    pub immediate: u64,
 }
 
 impl SystemCallContext {
@@ -76,6 +77,7 @@ impl SystemCallContext {
             service_lookup: raw.serviceLookup,
             explicitly_selected_convention: raw.explicitlySelectedConvention,
             forward_arguments: raw.forwardArguments,
+            immediate: raw.immediate,
         }
     }
 }
@@ -681,13 +683,39 @@ impl Platform {
     }
 
     pub fn remove_exception_model(&self, discriminator: u64, mask: u64) -> bool {
-        unsafe { BNRemovePlatformExceptionModel(self.handle, discriminator, mask) }
+        self.remove_exception_model_with_immediate_rule(discriminator, mask, 0, 0)
+    }
+
+    pub fn remove_exception_model_with_immediate_rule(
+        &self,
+        discriminator: u64,
+        mask: u64,
+        immediate: u64,
+        immediate_mask: u64,
+    ) -> bool {
+        unsafe {
+            BNRemovePlatformExceptionModel(
+                self.handle,
+                discriminator,
+                mask,
+                immediate,
+                immediate_mask,
+            )
+        }
     }
 
     pub fn exception_model(&self, discriminator: u64) -> Option<ExceptionModel> {
+        self.exception_model_with_immediate(discriminator, 0)
+    }
+
+    pub fn exception_model_with_immediate(
+        &self,
+        discriminator: u64,
+        immediate: u64,
+    ) -> Option<ExceptionModel> {
         let mut model = std::mem::MaybeUninit::uninit();
         unsafe {
-            BNGetPlatformExceptionModel(self.handle, discriminator, model.as_mut_ptr())
+            BNGetPlatformExceptionModel(self.handle, discriminator, immediate, model.as_mut_ptr())
                 .then(|| model.assume_init())
         }
     }
@@ -713,6 +741,8 @@ pub struct ExceptionDisplay {
     pub name: String,
     pub value_mask: Option<u64>,
     pub value_shift: u8,
+    pub show_immediate: bool,
+    pub value_from_immediate: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -720,6 +750,8 @@ pub struct ExceptionDisplayRule {
     pub discriminator: u64,
     pub mask: u64,
     pub display: ExceptionDisplay,
+    pub immediate: u64,
+    pub immediate_mask: u64,
 }
 
 impl ExceptionDisplay {
@@ -728,6 +760,8 @@ impl ExceptionDisplay {
             name: ffi::CStr::from_ptr(raw.name).to_string_lossy().into_owned(),
             value_mask: raw.hasValue.then_some(raw.valueMask),
             value_shift: raw.valueShift,
+            show_immediate: raw.showImmediate,
+            value_from_immediate: raw.valueFromImmediate,
         }
     }
 }
@@ -738,6 +772,8 @@ impl Platform {
             return false;
         };
         let raw = BNExceptionDisplayRule {
+            immediate: rule.immediate,
+            immediateMask: rule.immediate_mask,
             discriminator: rule.discriminator,
             mask: rule.mask,
             display: BNExceptionDisplay {
@@ -745,18 +781,46 @@ impl Platform {
                 hasValue: rule.display.value_mask.is_some(),
                 valueMask: rule.display.value_mask.unwrap_or(0),
                 valueShift: rule.display.value_shift,
+                showImmediate: rule.display.show_immediate,
+                valueFromImmediate: rule.display.value_from_immediate,
             },
         };
         unsafe { BNSetPlatformExceptionDisplay(self.handle, &raw) }
     }
 
     pub fn remove_exception_display(&self, discriminator: u64, mask: u64) -> bool {
-        unsafe { BNRemovePlatformExceptionDisplay(self.handle, discriminator, mask) }
+        self.remove_exception_display_with_immediate_rule(discriminator, mask, 0, 0)
+    }
+
+    pub fn remove_exception_display_with_immediate_rule(
+        &self,
+        discriminator: u64,
+        mask: u64,
+        immediate: u64,
+        immediate_mask: u64,
+    ) -> bool {
+        unsafe {
+            BNRemovePlatformExceptionDisplay(
+                self.handle,
+                discriminator,
+                mask,
+                immediate,
+                immediate_mask,
+            )
+        }
     }
 
     pub fn exception_display(&self, discriminator: u64) -> Option<ExceptionDisplay> {
+        self.exception_display_with_immediate(discriminator, 0)
+    }
+
+    pub fn exception_display_with_immediate(
+        &self,
+        discriminator: u64,
+        immediate: u64,
+    ) -> Option<ExceptionDisplay> {
         unsafe {
-            let raw = BNGetPlatformExceptionDisplay(self.handle, discriminator);
+            let raw = BNGetPlatformExceptionDisplay(self.handle, discriminator, immediate);
             if raw.is_null() {
                 return None;
             }
@@ -776,6 +840,8 @@ impl Platform {
                     ExceptionDisplayRule {
                         discriminator: rule.discriminator,
                         mask: rule.mask,
+                        immediate: rule.immediate,
+                        immediate_mask: rule.immediateMask,
                         display: ExceptionDisplay::from_raw(&rule.display),
                     }
                 })

@@ -1342,6 +1342,11 @@ impl LowLevelILMutableFunction {
     /// The opaque discriminator may encode the event's immediate. No ABI, calling
     /// convention, or continuation policy is specified by this operation.
     pub fn exception(&self, discriminator: u64) -> LowLevelILMutableExpression<'_, VoidExpr> {
+        self.exception_with_immediate(discriminator, 0)
+    }
+
+    /// Emit an architectural exception with an independent unsigned instruction immediate.
+    pub fn exception_with_immediate(&self, discriminator: u64, immediate: u64) -> LowLevelILMutableExpression<'_, VoidExpr> {
         let expr_idx = unsafe {
             binaryninjacore_sys::BNLowLevelILAddExpr(
                 self.handle,
@@ -1349,7 +1354,7 @@ impl LowLevelILMutableFunction {
                 0,
                 0,
                 discriminator,
-                0,
+                immediate,
                 0,
                 0,
             )

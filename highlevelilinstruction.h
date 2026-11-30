@@ -125,7 +125,8 @@ namespace BinaryNinja
 		SourceMemoryVersionsHighLevelOperandUsage,
 		DestMemoryVersionHighLevelOperandUsage,
 		ConstraintHighLevelOperandUsage,
-		DiscriminatorHighLevelOperandUsage
+		DiscriminatorHighLevelOperandUsage,
+		ImmediateHighLevelOperandUsage
 	};
 }  // namespace BinaryNinjaCore
 
@@ -371,6 +372,7 @@ namespace BinaryNinja
 		HighLevelILOperandList GetOperands() const;
 
 		uint64_t GetRawOperandAsInteger(size_t operand) const;
+		uint64_t GetIndirectExceptionOperand(size_t slot, size_t word) const;
 		ConstantData GetRawOperandAsConstantData(size_t operand) const;
 		size_t GetRawOperandAsIndex(size_t operand) const;
 		HighLevelILInstruction GetRawOperandAsExpr(size_t operand) const;
@@ -632,6 +634,8 @@ namespace BinaryNinja
 		template <BNHighLevelILOperation N>
 		uint64_t GetDiscriminator() const { return As<N>().GetDiscriminator(); }
 		template <BNHighLevelILOperation N>
+		uint64_t GetImmediate() const { return As<N>().GetImmediate(); }
+		template <BNHighLevelILOperation N>
 		int64_t GetVector() const
 		{
 			return As<N>().GetVector();
@@ -823,6 +827,7 @@ namespace BinaryNinja
 		int64_t GetConstant() const;
 		ConstantData GetConstantData() const;
 		uint64_t GetDiscriminator() const;
+		uint64_t GetImmediate() const;
 		std::optional<SystemCallContext> GetSystemCallContext() const;
 		int64_t GetVector() const;
 		uint32_t GetIntrinsic() const;
@@ -1246,6 +1251,7 @@ namespace BinaryNinja
 	struct HighLevelILInstructionAccessor<HLIL_EXCEPTION> : public HighLevelILInstructionAccessor<HLIL_SYSCALL>
 	{
 		uint64_t GetDiscriminator() const { return GetRawOperandAsInteger(2); }
+		uint64_t GetImmediate() const { return GetRawOperandAsInteger(3); }
 	};
 
 
@@ -1278,7 +1284,8 @@ namespace BinaryNinja
 	template <>
 	struct HighLevelILInstructionAccessor<HLIL_EXCEPTION_SSA> : public HighLevelILInstructionAccessor<HLIL_SYSCALL_SSA>
 	{
-		uint64_t GetDiscriminator() const { return GetRawOperandAsInteger(4); }
+		uint64_t GetDiscriminator() const { return GetIndirectExceptionOperand(4, 0); }
+		uint64_t GetImmediate() const { return GetIndirectExceptionOperand(4, 1); }
 	};
 
 

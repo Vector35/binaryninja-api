@@ -556,8 +556,8 @@ public:
 			auto kind = decomp.mnem == armv7::ARMV7_SVC ? Armv7Exception::Svc
 				: decomp.mnem == armv7::ARMV7_HVC ? Armv7Exception::Hvc
 				: decomp.mnem == armv7::ARMV7_SMC ? Armv7Exception::Smc : Armv7Exception::Breakpoint;
-			result.AddBranch(ModeledExceptionBranch, Armv7Exception::Encode(kind,
-				decomp.fields[decomp.format->operands[0].field0]));
+			result.AddExceptionBranch(kind,
+				decomp.fields[decomp.format->operands[0].field0]);
 			break;
 		}
 

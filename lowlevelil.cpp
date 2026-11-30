@@ -28,7 +28,7 @@ using namespace std;
 BNSystemCallContext SystemCallContext::ToAPI() const
 {
 	return {platform ? platform->GetObject() : nullptr, callingConvention ? callingConvention->GetObject() : nullptr,
-		nameSpace, discriminator, hasExceptionOrigin, serviceLookup, explicitlySelectedConvention, forwardArguments};
+		nameSpace, discriminator, hasExceptionOrigin, serviceLookup, explicitlySelectedConvention, forwardArguments, immediate};
 }
 
 SystemCallContext SystemCallContext::FromAPI(BNSystemCallContext& c)
@@ -38,6 +38,7 @@ SystemCallContext SystemCallContext::FromAPI(BNSystemCallContext& c)
 	if (c.callingConvention) result.callingConvention = new CoreCallingConvention(c.callingConvention);
 	result.nameSpace = c.nameSpace;
 	result.discriminator = c.discriminator;
+	result.immediate = c.immediate;
 	result.hasExceptionOrigin = c.hasExceptionOrigin;
 	result.serviceLookup = c.serviceLookup;
 	result.explicitlySelectedConvention = c.explicitlySelectedConvention;
@@ -51,6 +52,12 @@ std::optional<SystemCallContext> LowLevelILFunction::GetSystemCallContext(size_t
 	if (!BNGetLowLevelILSystemCallContext(m_object, expr, &context)) return std::nullopt;
 	return SystemCallContext::FromAPI(context);
 }
+
+bool LowLevelILFunction::SetExceptionOperands(size_t expr, uint64_t discriminator, uint64_t immediate)
+{
+	return BNLowLevelILSetExceptionOperands(m_object, expr, discriminator, immediate);
+}
+
 
 bool LowLevelILFunction::SetSystemCallContext(size_t expr, const std::optional<SystemCallContext>& context)
 {

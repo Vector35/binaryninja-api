@@ -230,10 +230,10 @@ bool Function::SetUserSystemCallCallingConvention(uint64_t address, CallingConve
 	return SetUserExceptionCallingConvention(address, convention);
 }
 
-std::optional<BNExceptionModel> Function::GetExceptionModel(uint64_t discriminator) const
+std::optional<BNExceptionModel> Function::GetExceptionModel(uint64_t discriminator, uint64_t immediate) const
 {
 	BNExceptionModel model;
-	if (!BNGetFunctionExceptionModel(m_object, discriminator, &model))
+	if (!BNGetFunctionExceptionModel(m_object, discriminator, immediate, &model))
 		return std::nullopt;
 	return model;
 }
@@ -3511,6 +3511,12 @@ void AdvancedFunctionAnalysisDataRequestor::SetFunction(Function* func)
 
 	if (m_func)
 		m_func->RequestAdvancedAnalysisData();
+}
+
+std::optional<BNExceptionOperands> Function::GetExceptionOperandsAt(uint64_t address) const
+{
+	BNExceptionOperands operands;
+	return BNGetFunctionExceptionOperandsAt(m_object, address, &operands) ? std::optional(operands) : std::nullopt;
 }
 
 std::optional<uint64_t> Function::GetExceptionDiscriminatorAt(uint64_t address) const

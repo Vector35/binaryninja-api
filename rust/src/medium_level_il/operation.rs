@@ -758,6 +758,7 @@ pub struct LiftedBlockToExpand {
 #[derive(Debug, Copy, Clone)]
 pub struct Exception {
     pub discriminator: u64,
+    pub immediate: u64,
     pub first_output: usize,
     pub num_outputs: usize,
     pub first_param: usize,
@@ -767,6 +768,7 @@ pub struct Exception {
 #[derive(Clone, Debug, PartialEq)]
 pub struct LiftedExceptionCall {
     pub discriminator: u64,
+    pub immediate: u64,
     pub output: Vec<MediumLevelILLiftedInstruction>,
     pub params: Vec<MediumLevelILLiftedInstruction>,
 }
@@ -774,6 +776,7 @@ pub struct LiftedExceptionCall {
 #[derive(Debug, Copy, Clone)]
 pub struct ExceptionSsa {
     pub discriminator: u64,
+    pub immediate: u64,
     pub output: MediumLevelExpressionIndex,
     pub first_param: usize,
     pub num_params: usize,
@@ -783,6 +786,7 @@ pub struct ExceptionSsa {
 #[derive(Clone, Debug, PartialEq)]
 pub struct LiftedExceptionSsa {
     pub discriminator: u64,
+    pub immediate: u64,
     pub output: Vec<MediumLevelILLiftedInstruction>,
     pub params: Vec<MediumLevelILLiftedInstruction>,
     pub src_memory: u64,
@@ -791,6 +795,7 @@ pub struct LiftedExceptionSsa {
 #[derive(Debug, Copy, Clone)]
 pub struct ExceptionUntyped {
     pub discriminator: u64,
+    pub immediate: u64,
     pub first_output: usize,
     pub num_outputs: usize,
     pub params: MediumLevelExpressionIndex,
@@ -800,6 +805,7 @@ pub struct ExceptionUntyped {
 #[derive(Clone, Debug, PartialEq)]
 pub struct LiftedExceptionUntyped {
     pub discriminator: u64,
+    pub immediate: u64,
     pub output: Vec<MediumLevelILLiftedInstruction>,
     pub params: Vec<MediumLevelILLiftedInstruction>,
     pub stack: Box<MediumLevelILLiftedInstruction>,
@@ -808,6 +814,7 @@ pub struct LiftedExceptionUntyped {
 #[derive(Debug, Copy, Clone)]
 pub struct ExceptionUntypedSsa {
     pub discriminator: u64,
+    pub immediate: u64,
     pub output: MediumLevelExpressionIndex,
     pub params: MediumLevelExpressionIndex,
     pub stack: MediumLevelExpressionIndex,
@@ -816,6 +823,7 @@ pub struct ExceptionUntypedSsa {
 #[derive(Clone, Debug, PartialEq)]
 pub struct LiftedExceptionUntypedSsa {
     pub discriminator: u64,
+    pub immediate: u64,
     pub output: Vec<MediumLevelILLiftedInstruction>,
     pub params: Vec<MediumLevelILLiftedInstruction>,
     pub stack: Box<MediumLevelILLiftedInstruction>,

@@ -16,9 +16,9 @@ Disassembly comes from [exarmo](https://crates.io/crates/exarmo-aarch64-capi), t
 
 ## Modeled exceptions and SMCCC
 
-SVC, HVC, SMC, and BRK emit modeled exceptions. Their discriminator is
-`(kind << 32) | immediate`, with kinds SVC=1, HVC=2, SMC=3, and BRK=4.
-Instruction information reports the same discriminator so platform continuation
+SVC, HVC, SMC, and BRK emit modeled exceptions. Operand 0 holds the kind
+(SVC=1, HVC=2, SMC=3, BRK=4), and operand 1 holds the instruction immediate.
+Instruction information reports both operands so platform continuation
 rules control both native basic blocks and IL. Bare AArch64 treats SVC, HVC,
 and SMC as opaque, continuing exceptions; BRK terminates by default.
 

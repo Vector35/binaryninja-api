@@ -3955,7 +3955,7 @@ bool GetLowLevelILForInstruction(
 		    il.SetRegister(4, FAKEREG_SYSCALL_INFO, il.Const(4, el_mark | IMM_O(operand1))));
 		auto kind = mnemonic == EXARMO_AARCH64_SVC ? Arm64Exception::Svc
 			: mnemonic == EXARMO_AARCH64_HVC ? Arm64Exception::Hvc : Arm64Exception::Smc;
-		il.AddInstruction(il.Exception(Arm64Exception::Encode(kind, IMM_O(operand1))));
+		il.AddInstruction(il.Exception(kind, IMM_O(operand1)));
 		break;
 	}
 
@@ -4479,7 +4479,7 @@ bool GetLowLevelILForInstruction(
 		il.AddInstruction(il.Intrinsic({}, ARM64_INTRIN_WFI, {}));
 		break;
 	case EXARMO_AARCH64_BRK:
-		il.AddInstruction(il.Exception(Arm64Exception::Encode(Arm64Exception::Breakpoint, IMM_O(operand1))));
+		il.AddInstruction(il.Exception(Arm64Exception::Breakpoint, IMM_O(operand1)));
 		break;
 	case EXARMO_AARCH64_DGH:
 		il.AddInstruction(il.Intrinsic({}, ARM64_INTRIN_HINT_DGH, {}));

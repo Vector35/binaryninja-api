@@ -503,7 +503,7 @@ void X86CommonArchitecture::SetInstructionInfoForInstruction(uint64_t addr, Inst
 			break;
 
 		case XED_ICLASS_HLT:
-			result.AddBranch(ModeledExceptionBranch, X86Exception::Hlt);
+			result.AddExceptionBranch(X86Exception::Hlt, 0);
 			break;
 
 		default:

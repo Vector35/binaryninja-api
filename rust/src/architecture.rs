@@ -1521,25 +1521,119 @@ pub trait ArchitectureExt: Architecture {
     /// Register an opt-in exception rule for an already registered convention.
     /// Rules match `(event & mask) == discriminator` and are independent of heuristic eligibility.
     fn register_exception_calling_convention(
-        &self, convention: &CoreCallingConvention, discriminator: u64, mask: u64,
+        &self,
+        convention: &CoreCallingConvention,
+        discriminator: u64,
+        mask: u64,
     ) -> bool {
-        unsafe { BNRegisterExceptionCallingConvention(self.as_ref().handle, convention.handle, discriminator, mask) }
+        self.register_exception_calling_convention_with_immediate_rule(
+            convention,
+            discriminator,
+            mask,
+            0,
+            0,
+        )
+    }
+
+    fn register_exception_calling_convention_with_immediate_rule(
+        &self,
+        convention: &CoreCallingConvention,
+        discriminator: u64,
+        mask: u64,
+        immediate: u64,
+        immediate_mask: u64,
+    ) -> bool {
+        unsafe {
+            BNRegisterExceptionCallingConvention(
+                self.as_ref().handle,
+                convention.handle,
+                discriminator,
+                mask,
+                immediate,
+                immediate_mask,
+            )
+        }
     }
 
     fn unregister_exception_calling_convention(
-        &self, convention: &CoreCallingConvention, discriminator: u64, mask: u64,
+        &self,
+        convention: &CoreCallingConvention,
+        discriminator: u64,
+        mask: u64,
     ) -> bool {
-        unsafe { BNUnregisterExceptionCallingConvention(self.as_ref().handle, convention.handle, discriminator, mask) }
+        self.unregister_exception_calling_convention_with_immediate_rule(
+            convention,
+            discriminator,
+            mask,
+            0,
+            0,
+        )
     }
 
-    fn is_exception_calling_convention_eligible(&self, convention: &CoreCallingConvention, discriminator: u64) -> bool {
-        unsafe { BNIsExceptionCallingConventionEligible(self.as_ref().handle, convention.handle, discriminator) }
+    fn unregister_exception_calling_convention_with_immediate_rule(
+        &self,
+        convention: &CoreCallingConvention,
+        discriminator: u64,
+        mask: u64,
+        immediate: u64,
+        immediate_mask: u64,
+    ) -> bool {
+        unsafe {
+            BNUnregisterExceptionCallingConvention(
+                self.as_ref().handle,
+                convention.handle,
+                discriminator,
+                mask,
+                immediate,
+                immediate_mask,
+            )
+        }
     }
 
-    fn eligible_exception_calling_conventions(&self, discriminator: u64) -> Array<CoreCallingConvention> {
+    fn is_exception_calling_convention_eligible(
+        &self,
+        convention: &CoreCallingConvention,
+        discriminator: u64,
+    ) -> bool {
+        self.is_exception_calling_convention_eligible_with_immediate(convention, discriminator, 0)
+    }
+
+    fn is_exception_calling_convention_eligible_with_immediate(
+        &self,
+        convention: &CoreCallingConvention,
+        discriminator: u64,
+        immediate: u64,
+    ) -> bool {
+        unsafe {
+            BNIsExceptionCallingConventionEligible(
+                self.as_ref().handle,
+                convention.handle,
+                discriminator,
+                immediate,
+            )
+        }
+    }
+
+    fn eligible_exception_calling_conventions(
+        &self,
+        discriminator: u64,
+    ) -> Array<CoreCallingConvention> {
+        self.eligible_exception_calling_conventions_with_immediate(discriminator, 0)
+    }
+
+    fn eligible_exception_calling_conventions_with_immediate(
+        &self,
+        discriminator: u64,
+        immediate: u64,
+    ) -> Array<CoreCallingConvention> {
         unsafe {
             let mut count = 0;
-            let values = BNGetEligibleExceptionCallingConventions(self.as_ref().handle, discriminator, &mut count);
+            let values = BNGetEligibleExceptionCallingConventions(
+                self.as_ref().handle,
+                discriminator,
+                immediate,
+                &mut count,
+            );
             Array::new(values, count, self.as_ref().handle())
         }
     }

@@ -180,10 +180,10 @@ public:
 		if (cc)
 			SetSystemCallConvention(cc);
 
-		SetExceptionModel({Armv7Exception::Encode(Armv7Exception::Svc), Armv7Exception::KindMask,
+		SetExceptionModel({Armv7Exception::Svc, UINT64_MAX,
 			{SystemCallExceptionModel, 0, ContinueAfterException}});
-		SetExceptionDisplay({Armv7Exception::Encode(Armv7Exception::Svc), UINT64_MAX,
-			{"syscall", 0xffffffffULL, 0}});
+		SetExceptionDisplay({Armv7Exception::Svc, UINT64_MAX,
+			{.name = "syscall", .valueMask = UINT64_MAX, .valueFromImmediate = true}, 0, UINT64_MAX});
 	}
 };
 

@@ -139,6 +139,12 @@ class Syscall(Call):
 		context = self.system_call_context
 		return context.discriminator if context else None
 
+	@property
+	def immediate(self):
+		"""Instruction immediate of the architectural exception that produced this syscall."""
+		context = self.system_call_context
+		return context.immediate if context and context.discriminator is not None else None
+
 
 @dataclass(frozen=True, repr=False, eq=False)
 class Localcall(Call):

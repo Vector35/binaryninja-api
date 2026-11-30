@@ -508,6 +508,7 @@ impl HighLevelILLiftedInstruction {
             Syscall(op) => vec![("params", Operand::ExprList(op.params.clone()))],
             Exception(op) => vec![
                 ("discriminator", Operand::Int(op.discriminator)),
+                ("immediate", Operand::Int(op.immediate)),
                 ("params", Operand::ExprList(op.params.clone())),
             ],
             SyscallSsa(op) => vec![
@@ -517,6 +518,7 @@ impl HighLevelILLiftedInstruction {
             ],
             ExceptionSsa(op) => vec![
                 ("discriminator", Operand::Int(op.discriminator)),
+                ("immediate", Operand::Int(op.immediate)),
                 ("params", Operand::ExprList(op.params.clone())),
                 ("dest_memory", Operand::Int(op.dest_memory)),
                 ("src_memory", Operand::Int(op.src_memory)),

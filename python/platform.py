@@ -59,18 +59,22 @@ class ExceptionModelRule:
 	discriminator: int
 	mask: int
 	model: ExceptionModel
+	immediate: int = 0
+	immediate_mask: int = 0
 
 
 @dataclass(frozen=True)
 class ExceptionDisplay:
-	"""Presentation only. A value mask displays ``(discriminator & value_mask) >> value_shift``."""
+	"""Select and format exception operands for display."""
 	name: str
 	value_mask: Optional[int] = None
 	value_shift: int = 0
+	show_immediate: bool = False
+	value_from_immediate: bool = False
 
 	@classmethod
 	def _from_core(cls, display):
-		return cls(core.pyNativeStr(display.name), display.valueMask if display.hasValue else None, display.valueShift)
+		return cls(core.pyNativeStr(display.name), display.valueMask if display.hasValue else None, display.valueShift, display.showImmediate, display.valueFromImmediate)
 
 
 @dataclass(frozen=True)
@@ -78,6 +82,8 @@ class ExceptionDisplayRule:
 	discriminator: int
 	mask: int
 	display: ExceptionDisplay
+	immediate: int = 0
+	immediate_mask: int = 0
 
 
 @dataclass(frozen=True)
@@ -98,22 +104,35 @@ class SystemCallContext:
 	service_lookup: bool = True
 	explicitly_selected_convention: bool = False
 	forward_arguments: bool = False
+	immediate: int = 0
 
 	@classmethod
 	def _from_core(cls, context):
 		return cls(CorePlatform(handle=context.platform),
 			callingconvention.CoreCallingConvention(context.callingConvention) if context.callingConvention else None,
 			context.nameSpace, context.discriminator if context.hasExceptionOrigin else None,
-			context.serviceLookup, context.explicitlySelectedConvention, context.forwardArguments)
+			context.serviceLookup, context.explicitlySelectedConvention, context.forwardArguments, context.immediate)
 
 	def _to_core(self):
 		_validate_namespace_id(self.namespace)
 		if self.discriminator is not None and not 0 <= self.discriminator <= 0xffffffffffffffff:
 			raise ValueError('Exception discriminator must be a uint64')
+		if not isinstance(self.immediate, int) or not 0 <= self.immediate <= 0xffffffffffffffff:
+			raise ValueError('Exception immediate must be a uint64')
 		return core.BNSystemCallContext(self.platform.handle,
 			self.calling_convention.handle if self.calling_convention else None, self.namespace,
 			self.discriminator or 0, self.discriminator is not None, self.service_lookup,
-			self.explicitly_selected_convention, self.forward_arguments)
+			self.explicitly_selected_convention, self.forward_arguments, self.immediate)
+
+
+def _exception_immediate_rule(immediate: Optional[int], mask: Optional[int]) -> Tuple[int, int]:
+	if mask is None:
+		mask = 0 if immediate is None else 0xffffffffffffffff
+	if immediate is None:
+		immediate = 0
+	if any(not isinstance(v, int) or not 0 <= v <= 0xffffffffffffffff for v in (immediate, mask)) or immediate & ~mask:
+		raise ValueError("Exception immediate and mask must be canonical uint64 values")
+	return immediate, mask
 
 
 def _validate_namespace_id(namespace_id: int) -> None:
@@ -559,11 +578,14 @@ class Platform(metaclass=_PlatformMetaClass):
 
 	def set_exception_display(
 			self, discriminator: int, name: str, mask: int = 0xffffffffffffffff,
-			value_mask: Optional[int] = None, value_shift: int = 0) -> None:
+			value_mask: Optional[int] = None, value_shift: int = 0, *, show_immediate: bool = False, value_from_immediate: bool = False,
+			immediate: Optional[int] = None, immediate_mask: Optional[int] = None) -> None:
 		"""Register a presentation-only rule, copied and cached in core.
 
 		The most specific matching mask wins. ``value_mask=None`` omits the displayed discriminator;
 		otherwise the displayed value is ``(discriminator & value_mask) >> value_shift``.
+		With ``value_from_immediate=True``, the mask and shift apply to the immediate.
+		Set ``show_immediate=True`` to also display the independent instruction immediate.
 		Changes are visible on the next render without function reanalysis.
 		"""
 		for value in (discriminator, mask, value_mask if value_mask is not None else 0):
@@ -573,21 +595,23 @@ class Platform(metaclass=_PlatformMetaClass):
 			raise ValueError("Exception display name must be a nonempty string without NUL characters")
 		if not isinstance(value_shift, int) or not 0 <= value_shift < 64:
 			raise ValueError("Exception display value shift must be between 0 and 63")
-		display = core.BNExceptionDisplay(name.encode('utf-8'), value_mask is not None, value_mask or 0, value_shift)
-		rule = core.BNExceptionDisplayRule(discriminator, mask, display)
+		display = core.BNExceptionDisplay(name.encode('utf-8'), value_mask is not None, value_mask or 0, value_shift, show_immediate, value_from_immediate)
+		immediate, immediate_mask = _exception_immediate_rule(immediate, immediate_mask)
+		rule = core.BNExceptionDisplayRule(discriminator, mask, display, immediate, immediate_mask)
 		if not core.BNSetPlatformExceptionDisplay(self.handle, rule):
 			raise ValueError("Noncanonical exception display rule or ambiguous overlapping mask")
 
-	def remove_exception_display(self, discriminator: int, mask: int = 0xffffffffffffffff) -> bool:
+	def remove_exception_display(self, discriminator: int, mask: int = 0xffffffffffffffff, *, immediate: Optional[int] = None, immediate_mask: Optional[int] = None) -> bool:
 		for value in (discriminator, mask):
 			if not isinstance(value, int) or not 0 <= value <= 0xffffffffffffffff:
 				raise ValueError("Exception discriminators and masks must be uint64 values")
-		return core.BNRemovePlatformExceptionDisplay(self.handle, discriminator, mask)
+		immediate, immediate_mask = _exception_immediate_rule(immediate, immediate_mask)
+		return core.BNRemovePlatformExceptionDisplay(self.handle, discriminator, mask, immediate, immediate_mask)
 
-	def get_exception_display(self, discriminator: int) -> Optional[ExceptionDisplay]:
-		if not isinstance(discriminator, int) or not 0 <= discriminator <= 0xffffffffffffffff:
+	def get_exception_display(self, discriminator: int, immediate: int = 0) -> Optional[ExceptionDisplay]:
+		if any(not isinstance(v, int) or not 0 <= v <= 0xffffffffffffffff for v in (discriminator, immediate)):
 			raise ValueError("Exception discriminator must be a uint64")
-		display = core.BNGetPlatformExceptionDisplay(self.handle, discriminator)
+		display = core.BNGetPlatformExceptionDisplay(self.handle, discriminator, immediate)
 		if not display:
 			return None
 		try:
@@ -601,34 +625,37 @@ class Platform(metaclass=_PlatformMetaClass):
 		rules = core.BNGetPlatformExceptionDisplays(self.handle, count)
 		try:
 			return [ExceptionDisplayRule(rules[i].discriminator, rules[i].mask,
-				ExceptionDisplay._from_core(rules[i].display)) for i in range(count.value)]
+				ExceptionDisplay._from_core(rules[i].display), rules[i].immediate, rules[i].immediateMask) for i in range(count.value)]
 		finally:
 			core.BNFreeExceptionDisplayRuleList(rules, count.value)
 
-	def set_exception_model(self, discriminator: int, model: ExceptionModel, mask: int = 0xffffffffffffffff) -> None:
+	def set_exception_model(self, discriminator: int, model: ExceptionModel, mask: int = 0xffffffffffffffff, *, immediate: Optional[int] = None, immediate_mask: Optional[int] = None) -> None:
 		"""Register or replace a declarative rule before analysis; matching is cached in core.
 
-		The most specific mask wins. Equal-specificity overlapping rules are rejected.
+		Omit the immediate to match every value, or supply one to match it exactly.
+		Specificity counts the set bits in both masks. Equal-specificity overlapping rules are rejected.
 		After changing rules on an analyzed view, explicitly request function reanalysis.
 		"""
 		for value in (discriminator, mask):
 			if not isinstance(value, int) or not 0 <= value <= 0xffffffffffffffff:
 				raise ValueError("Exception discriminator and mask must be uint64 values")
-		rule = core.BNExceptionModelRule(discriminator, mask, model._to_core())
+		immediate, immediate_mask = _exception_immediate_rule(immediate, immediate_mask)
+		rule = core.BNExceptionModelRule(discriminator, mask, model._to_core(), immediate, immediate_mask)
 		if not core.BNSetPlatformExceptionModel(self.handle, rule):
 			raise ValueError("Invalid exception rule, namespace, or ambiguous overlapping mask")
 
-	def remove_exception_model(self, discriminator: int, mask: int = 0xffffffffffffffff) -> bool:
+	def remove_exception_model(self, discriminator: int, mask: int = 0xffffffffffffffff, *, immediate: Optional[int] = None, immediate_mask: Optional[int] = None) -> bool:
 		for value in (discriminator, mask):
 			if not isinstance(value, int) or not 0 <= value <= 0xffffffffffffffff:
 				raise ValueError("Exception discriminator and mask must be uint64 values")
-		return core.BNRemovePlatformExceptionModel(self.handle, discriminator, mask)
+		immediate, immediate_mask = _exception_immediate_rule(immediate, immediate_mask)
+		return core.BNRemovePlatformExceptionModel(self.handle, discriminator, mask, immediate, immediate_mask)
 
-	def get_exception_model(self, discriminator: int) -> Optional[ExceptionModel]:
-		if not isinstance(discriminator, int) or not 0 <= discriminator <= 0xffffffffffffffff:
+	def get_exception_model(self, discriminator: int, immediate: int = 0) -> Optional[ExceptionModel]:
+		if any(not isinstance(v, int) or not 0 <= v <= 0xffffffffffffffff for v in (discriminator, immediate)):
 			raise ValueError("Exception discriminator must be a uint64")
 		model = core.BNExceptionModel()
-		if not core.BNGetPlatformExceptionModel(self.handle, discriminator, model):
+		if not core.BNGetPlatformExceptionModel(self.handle, discriminator, immediate, model):
 			return None
 		return ExceptionModel._from_core(model)
 
@@ -638,7 +665,7 @@ class Platform(metaclass=_PlatformMetaClass):
 		rules = core.BNGetPlatformExceptionModels(self.handle, count)
 		try:
 			return [ExceptionModelRule(rules[i].discriminator, rules[i].mask,
-				ExceptionModel._from_core(rules[i].model)) for i in range(count.value)]
+				ExceptionModel._from_core(rules[i].model), rules[i].immediate, rules[i].immediateMask) for i in range(count.value)]
 		finally:
 			core.BNFreeExceptionModelRuleList(rules)
 

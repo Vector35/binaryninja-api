@@ -636,8 +636,11 @@ class InstructionBranch:
 	type: BranchType
 	target: int
 	arch: Optional['Architecture']
+	immediate: int = 0
 
 	def __repr__(self):
+		if self.type == BranchType.ModeledExceptionBranch:
+			return f"<{self.type.name}: discriminator={self.target:#x}, immediate={self.immediate:#x}>"
 		if self.arch is not None:
 			return f"<{self.type.name}: {self.arch.name}@{self.target:#x}>"
 		return f"<{self.type}: {self.target:#x}>"
@@ -650,8 +653,8 @@ class InstructionInfo:
 	branch_delay: int = 0
 	branches: List[InstructionBranch] = field(default_factory=list)
 
-	def add_branch(self, branch_type: BranchType, target: int = 0, arch: Optional['Architecture'] = None) -> None:
-		self.branches.append(InstructionBranch(branch_type, target, arch))
+	def add_branch(self, branch_type: BranchType, target: int = 0, arch: Optional['Architecture'] = None, *, immediate: int = 0) -> None:
+		self.branches.append(InstructionBranch(branch_type, target, arch, immediate))
 
 	def __len__(self):
 		return self.length
@@ -1245,6 +1248,7 @@ class Architecture(metaclass=_ArchitectureMetaClass):
 				else:
 					result[0].branchType[i] = info.branches[i].type
 				result[0].branchTarget[i] = info.branches[i].target
+				result[0].branchImmediate[i] = info.branches[i].immediate
 				arch = info.branches[i].arch
 				if arch is None:
 					result[0].branchArch[i] = None
@@ -2701,8 +2705,12 @@ class Architecture(metaclass=_ArchitectureMetaClass):
 			raise ValueError('Exception mask must be unsigned 64-bit and include all discriminator bits')
 
 	def register_exception_calling_convention(self, cc: 'callingconvention.CallingConvention',
-			discriminator: int, mask: int = 0xffffffffffffffff) -> None:
-		"""Allow explicit exception ABI selection when ``(event & mask) == discriminator``.
+			discriminator: int, mask: int = 0xffffffffffffffff, *,
+			immediate: Optional[int] = None, immediate_mask: Optional[int] = None) -> None:
+		"""Allow explicit exception ABI selection for a masked discriminator and optional immediate.
+
+		Omit the immediate to accept any value. Pass an immediate to match it exactly,
+		or supply an immediate mask to compare selected bits.
 
 		The convention must already be registered on this architecture and support integer
 		register arguments/results. Duplicate rules are harmless; multiple rules are ORed.
@@ -2710,25 +2718,32 @@ class Architecture(metaclass=_ArchitectureMetaClass):
 		ordinary function convention eligibility. Rules are not saved in analysis databases.
 		"""
 		self._validate_exception_convention_rule(discriminator, mask)
-		if not core.BNRegisterExceptionCallingConvention(self.handle, cc.handle, discriminator, mask):
+		from .platform import _exception_immediate_rule
+		immediate, immediate_mask = _exception_immediate_rule(immediate, immediate_mask)
+		if not core.BNRegisterExceptionCallingConvention(self.handle, cc.handle, discriminator, mask, immediate, immediate_mask):
 			raise ValueError('Invalid exception rule or unregistered/incompatible calling convention')
 
 	def unregister_exception_calling_convention(self, cc: 'callingconvention.CallingConvention',
-			discriminator: int, mask: int = 0xffffffffffffffff) -> bool:
+			discriminator: int, mask: int = 0xffffffffffffffff, *,
+			immediate: Optional[int] = None, immediate_mask: Optional[int] = None) -> bool:
 		"""Remove one eligibility rule; reanalyze affected functions to refresh their IL."""
 		self._validate_exception_convention_rule(discriminator, mask)
-		return core.BNUnregisterExceptionCallingConvention(self.handle, cc.handle, discriminator, mask)
+		from .platform import _exception_immediate_rule
+		immediate, immediate_mask = _exception_immediate_rule(immediate, immediate_mask)
+		return core.BNUnregisterExceptionCallingConvention(self.handle, cc.handle, discriminator, mask, immediate, immediate_mask)
 
-	def is_exception_calling_convention_eligible(self, cc: 'callingconvention.CallingConvention', discriminator: int) -> bool:
+	def is_exception_calling_convention_eligible(self, cc: 'callingconvention.CallingConvention', discriminator: int, immediate: int = 0) -> bool:
 		"""Check eligibility for explicit exception overrides, independently of heuristic eligibility."""
 		self._validate_exception_convention_rule(discriminator)
-		return core.BNIsExceptionCallingConventionEligible(self.handle, cc.handle, discriminator)
+		self._validate_exception_convention_rule(immediate)
+		return core.BNIsExceptionCallingConventionEligible(self.handle, cc.handle, discriminator, immediate)
 
-	def get_eligible_exception_calling_conventions(self, discriminator: int) -> List['callingconvention.CallingConvention']:
+	def get_eligible_exception_calling_conventions(self, discriminator: int, immediate: int = 0) -> List['callingconvention.CallingConvention']:
 		"""Return an owned, deduplicated snapshot of conventions allowed for this exception."""
 		self._validate_exception_convention_rule(discriminator)
+		self._validate_exception_convention_rule(immediate)
 		count = ctypes.c_ulonglong()
-		values = core.BNGetEligibleExceptionCallingConventions(self.handle, discriminator, count)
+		values = core.BNGetEligibleExceptionCallingConventions(self.handle, discriminator, immediate, count)
 		try:
 			return [callingconvention.CoreCallingConvention(handle=core.BNNewCallingConventionReference(values[i]))
 				for i in range(count.value)]
@@ -3124,7 +3139,7 @@ class CoreArchitecture(Architecture):
 				arch = CoreArchitecture._from_cache(info.branchArch[i])
 			else:
 				arch = None
-			result.add_branch(BranchType(info.branchType[i]), target, arch)
+			result.add_branch(BranchType(info.branchType[i]), target, arch, immediate=info.branchImmediate[i])
 		return result
 
 	def get_instruction_text(self, data: bytes, addr: int) -> Optional[Tuple[List['function.InstructionTextToken'], int]]:

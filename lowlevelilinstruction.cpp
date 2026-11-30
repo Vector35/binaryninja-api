@@ -109,7 +109,8 @@ static constexpr std::array s_operandTypeForUsage = {
 	OperandUsageType{RegisterStackAdjustmentsLowLevelOperandUsage, RegisterStackAdjustmentsLowLevelOperand},
 	OperandUsageType{OffsetLowLevelOperandUsage, IntegerLowLevelOperand},
 	OperandUsageType{ConstraintLowLevelOperandUsage, ConstraintLowLevelOperand},
-	OperandUsageType{DiscriminatorLowLevelOperandUsage, IntegerLowLevelOperand}
+	OperandUsageType{DiscriminatorLowLevelOperandUsage, IntegerLowLevelOperand},
+	OperandUsageType{ImmediateLowLevelOperandUsage, IntegerLowLevelOperand}
 };
 
 static_assert(std::is_sorted(s_operandTypeForUsage.begin(), s_operandTypeForUsage.end()),
@@ -129,7 +130,7 @@ struct LowLevelILOperationTraits
 {
 	using ILOperation = BNLowLevelILOperation;
 	using OperandUsage = LowLevelILOperandUsage;
-	static constexpr size_t MaxOperands = 6;
+	static constexpr size_t MaxOperands = 7;
 
 	static constexpr bool OperandTypeRequiresTwoSlots(LowLevelILOperandType type)
 	{
@@ -153,8 +154,11 @@ struct LowLevelILOperationTraits
 		}
 	}
 
-	static constexpr uint8_t GetOperandIndexAdvance(OperandUsage usage, size_t operandIndex)
+	static constexpr uint8_t GetOperandIndexAdvance(OperandUsage usage, size_t operandIndex, uint8_t slot)
 	{
+		if (usage == DiscriminatorLowLevelOperandUsage && slot == 3)
+			return 0;
+
 		// ParameterExprs at index 0 is a counted list and takes two slots
 		if (operandIndex == 0 && usage == ParameterExprsLowLevelOperandUsage)
 			return 2;
@@ -186,7 +190,7 @@ struct LowLevelILOperationTraits
 };
 
 using OperandUsage = detail::ILInstructionOperandUsage<LowLevelILOperationTraits>;
-static_assert(sizeof(OperandUsage) == 14);
+static_assert(sizeof(OperandUsage) == 16);
 
 
 template <size_t N>
@@ -352,8 +356,8 @@ static constexpr std::array s_instructionOperandUsage = {
 	OperandUsage{LLIL_MINU, {LeftExprLowLevelOperandUsage, RightExprLowLevelOperandUsage}},
 	OperandUsage{LLIL_MAXU, {LeftExprLowLevelOperandUsage, RightExprLowLevelOperandUsage}},
 	OperandUsage{LLIL_ABS, {SourceExprLowLevelOperandUsage}},
-	OperandUsage{LLIL_EXCEPTION, {DiscriminatorLowLevelOperandUsage}},
-	OperandUsage{LLIL_EXCEPTION_SSA, {OutputSSARegistersLowLevelOperandUsage, OutputMemoryVersionLowLevelOperandUsage, StackSSARegisterLowLevelOperandUsage, StackMemoryVersionLowLevelOperandUsage, ParameterExprsLowLevelOperandUsage, DiscriminatorLowLevelOperandUsage}},
+	OperandUsage{LLIL_EXCEPTION, {DiscriminatorLowLevelOperandUsage, ImmediateLowLevelOperandUsage}},
+	OperandUsage{LLIL_EXCEPTION_SSA, {OutputSSARegistersLowLevelOperandUsage, OutputMemoryVersionLowLevelOperandUsage, StackSSARegisterLowLevelOperandUsage, StackMemoryVersionLowLevelOperandUsage, ParameterExprsLowLevelOperandUsage, DiscriminatorLowLevelOperandUsage, ImmediateLowLevelOperandUsage}},
 };
 
 
@@ -1170,6 +1174,10 @@ uint64_t LowLevelILOperand::GetInteger() const
 {
 	if (m_type != IntegerLowLevelOperand)
 		throw LowLevelILInstructionAccessException();
+	if (m_usage == DiscriminatorLowLevelOperandUsage)
+		return m_instr.GetDiscriminator();
+	if (m_usage == ImmediateLowLevelOperandUsage)
+		return m_instr.GetImmediate();
 	return m_instr.GetRawOperandAsInteger(m_operandIndex);
 }
 
@@ -2323,7 +2331,7 @@ ExprId LowLevelILInstruction::CopyTo(
 	case LLIL_FLAG_GROUP:
 		return dest->FlagGroup(GetSemanticFlagGroup<LLIL_FLAG_GROUP>(), loc);
 	case LLIL_EXCEPTION:
-		return dest->Exception(GetDiscriminator<LLIL_EXCEPTION>(), loc);
+		return dest->Exception(GetDiscriminator<LLIL_EXCEPTION>(), GetImmediate(), loc);
 	case LLIL_TRAP:
 		return dest->Trap(GetVector<LLIL_TRAP>(), loc);
 	case LLIL_CALL_SSA:
@@ -2344,7 +2352,7 @@ ExprId LowLevelILInstruction::CopyTo(
 			params.push_back(subExprHandler(i));
 		return dest->ExceptionSSA(GetOutputSSARegisters<LLIL_EXCEPTION_SSA>(), params,
 		    GetStackSSARegister<LLIL_EXCEPTION_SSA>(), GetDestMemoryVersion<LLIL_EXCEPTION_SSA>(),
-		    GetSourceMemoryVersion<LLIL_EXCEPTION_SSA>(), GetDiscriminator(), loc);
+		    GetSourceMemoryVersion<LLIL_EXCEPTION_SSA>(), GetDiscriminator(), GetImmediate(), loc);
 	case LLIL_TAILCALL_SSA:
 		for (auto i : GetParameterExprs<LLIL_TAILCALL_SSA>())
 			params.push_back(subExprHandler(i));
@@ -2798,12 +2806,33 @@ uint64_t LowLevelILInstruction::GetOffset() const
 }
 
 
+uint64_t LowLevelILInstructionBase::GetIndirectExceptionOperand(size_t slot, size_t word) const
+{
+	if (attributes & ILHasExceptionOperandPair)
+		return LowLevelILIntegerList(function, operands[slot], 2)[word];
+	return word == 0 ? operands[slot] : 0;
+}
+
+
 uint64_t LowLevelILInstruction::GetDiscriminator() const
 {
-	size_t operandIndex;
-	if (GetOperandIndexForUsage(DiscriminatorLowLevelOperandUsage, operandIndex))
-		return GetRawOperandAsInteger(operandIndex);
-	throw LowLevelILInstructionAccessException();
+	switch (operation)
+	{
+	case LLIL_EXCEPTION: return GetDiscriminator<LLIL_EXCEPTION>();
+	case LLIL_EXCEPTION_SSA: return GetDiscriminator<LLIL_EXCEPTION_SSA>();
+	default: throw LowLevelILInstructionAccessException();
+	}
+}
+
+
+uint64_t LowLevelILInstruction::GetImmediate() const
+{
+	switch (operation)
+	{
+	case LLIL_EXCEPTION: return GetImmediate<LLIL_EXCEPTION>();
+	case LLIL_EXCEPTION_SSA: return GetImmediate<LLIL_EXCEPTION_SSA>();
+	default: throw LowLevelILInstructionAccessException();
+	}
 }
 
 
@@ -3615,11 +3644,21 @@ ExprId LowLevelILFunction::SystemCallSSA(const vector<SSARegister>& output, cons
 ExprId LowLevelILFunction::ExceptionSSA(const vector<SSARegister>& output, const vector<ExprId>& params,
     const SSARegister& stack, size_t newMemoryVer, size_t prevMemoryVer, uint64_t discriminator, const ILSourceLocation& loc)
 {
-	return AddExprWithLocation(LLIL_EXCEPTION_SSA, loc, 0, 0,
+	return ExceptionSSA(output, params, stack, newMemoryVer, prevMemoryVer, discriminator, 0, loc);
+}
+
+
+ExprId LowLevelILFunction::ExceptionSSA(const vector<SSARegister>& output, const vector<ExprId>& params,
+    const SSARegister& stack, size_t newMemoryVer, size_t prevMemoryVer, uint64_t discriminator, uint64_t immediate, const ILSourceLocation& loc)
+{
+	auto expr = AddExprWithLocation(LLIL_EXCEPTION_SSA, loc, 0, 0,
 	    AddExprWithLocation(
 	        LLIL_CALL_OUTPUT_SSA, loc, 0, 0, newMemoryVer, output.size() * 2, AddSSARegisterList(output)),
 	    AddExprWithLocation(LLIL_CALL_STACK_SSA, loc, 0, 0, stack.reg, stack.version, prevMemoryVer),
 	    AddExprWithLocation(LLIL_CALL_PARAM, loc, 0, 0, params.size(), AddOperandList(params)), discriminator);
+	if (immediate)
+		SetExceptionOperands(expr, discriminator, immediate);
+	return expr;
 }
 
 
@@ -3787,7 +3826,13 @@ ExprId LowLevelILFunction::Breakpoint(const ILSourceLocation& loc)
 
 ExprId LowLevelILFunction::Exception(uint64_t discriminator, const ILSourceLocation& loc)
 {
-	return AddExprWithLocation(LLIL_EXCEPTION, loc, 0, 0, discriminator);
+	return Exception(discriminator, 0, loc);
+}
+
+
+ExprId LowLevelILFunction::Exception(uint64_t discriminator, uint64_t immediate, const ILSourceLocation& loc)
+{
+	return AddExprWithLocation(LLIL_EXCEPTION, loc, 0, 0, discriminator, immediate);
 }
 
 

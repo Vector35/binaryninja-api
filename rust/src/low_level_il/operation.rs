@@ -1584,6 +1584,8 @@ where
 {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.debug_struct("ExceptionSsa")
+            .field("discriminator", &self.discriminator())
+            .field("immediate", &self.immediate())
             .field("output_expr", &self.output_expr())
             .field("param_expr", &self.param_expr())
             .field("stack_expr", &self.stack_expr())
@@ -1593,7 +1595,11 @@ where
 
 impl<M: FunctionMutability, F: FunctionForm> Operation<'_, M, F, ExceptionSsa> {
     pub fn discriminator(&self) -> u64 {
-        self.op.operands[3]
+        unsafe { binaryninjacore_sys::BNLowLevelILGetExceptionOperands(self.function.handle, self.expr_idx.0) }.discriminator
+    }
+
+    pub fn immediate(&self) -> u64 {
+        unsafe { binaryninjacore_sys::BNLowLevelILGetExceptionOperands(self.function.handle, self.expr_idx.0) }.immediate
     }
 }
 
@@ -1605,12 +1611,17 @@ impl<M: FunctionMutability, F: FunctionForm> Operation<'_, M, F, Exception> {
     pub fn discriminator(&self) -> u64 {
         self.op.operands[0]
     }
+
+    pub fn immediate(&self) -> u64 {
+        self.op.operands[1]
+    }
 }
 
 impl<M: FunctionMutability, F: FunctionForm> Debug for Operation<'_, M, F, Exception> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.debug_struct("Exception")
             .field("discriminator", &self.discriminator())
+            .field("immediate", &self.immediate())
             .finish()
     }
 }

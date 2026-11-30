@@ -1955,10 +1955,10 @@ class Function:
 		"""Override a syscall ABI without changing its service namespace. Pass None to restore its default."""
 		self.set_user_exception_calling_convention(address, convention)
 
-	def get_exception_model(self, discriminator: int) -> Optional['_platform.ExceptionModel']:
+	def get_exception_model(self, discriminator: int, immediate: int = 0) -> Optional['_platform.ExceptionModel']:
 		"""Resolve an architectural exception using this function's analysis settings."""
 		model = core.BNExceptionModel()
-		if not core.BNGetFunctionExceptionModel(self.handle, discriminator, model):
+		if not core.BNGetFunctionExceptionModel(self.handle, discriminator, immediate, model):
 			return None
 		return _platform.ExceptionModel._from_core(model)
 
@@ -1968,6 +1968,13 @@ class Function:
 		if not core.BNGetFunctionExceptionModelAt(self.handle, address, model):
 			return None
 		return _platform.ExceptionModel._from_core(model)
+
+	def get_exception_operands_at(self, address: int) -> Optional[Tuple[int, int]]:
+		"""Return (discriminator, immediate) for a modeled exception site."""
+		event = core.BNExceptionOperands()
+		if core.BNGetFunctionExceptionOperandsAt(self.handle, address, event):
+			return event.discriminator, event.immediate
+		return None
 
 	def get_exception_discriminator_at(self, address: int) -> Optional[int]:
 		"""Return an exception's architectural discriminator, including unmodeled events."""

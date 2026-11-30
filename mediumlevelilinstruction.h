@@ -157,7 +157,8 @@ namespace BinaryNinja
 		SourceSSAVariablesMediumLevelOperandUsages,
 		ConstraintMediumLevelOperandUsage,
 		ForceVersionReasonMediumLevelOperandUsage,
-		DiscriminatorMediumLevelOperandUsage
+		DiscriminatorMediumLevelOperandUsage,
+		ImmediateMediumLevelOperandUsage
 	};
 }  // namespace BinaryNinjaCore
 
@@ -500,6 +501,7 @@ namespace BinaryNinja
 		MediumLevelILOperandList GetOperands() const;
 
 		uint64_t GetRawOperandAsInteger(size_t operand) const;
+		uint64_t GetIndirectExceptionOperand(size_t slot, size_t word) const;
 		ConstantData GetRawOperandAsConstantData(size_t operand) const;
 		size_t GetRawOperandAsIndex(size_t operand) const;
 		MediumLevelILInstruction GetRawOperandAsExpr(size_t operand) const;
@@ -726,6 +728,8 @@ namespace BinaryNinja
 		template <BNMediumLevelILOperation N>
 		uint64_t GetDiscriminator() const { return As<N>().GetDiscriminator(); }
 		template <BNMediumLevelILOperation N>
+		uint64_t GetImmediate() const { return As<N>().GetImmediate(); }
+		template <BNMediumLevelILOperation N>
 		int64_t GetVector() const
 		{
 			return As<N>().GetVector();
@@ -895,6 +899,7 @@ namespace BinaryNinja
 		int64_t GetConstant() const;
 		ConstantData GetConstantData() const;
 		uint64_t GetDiscriminator() const;
+		uint64_t GetImmediate() const;
 		std::optional<SystemCallContext> GetSystemCallContext() const;
 		int64_t GetVector() const;
 		uint32_t GetIntrinsic() const;
@@ -1359,7 +1364,8 @@ namespace BinaryNinja
 	template <>
 	struct MediumLevelILInstructionAccessor<MLIL_EXCEPTION> : public MediumLevelILInstructionAccessor<MLIL_SYSCALL>
 	{
-		uint64_t GetDiscriminator() const { return GetRawOperandAsInteger(4); }
+		uint64_t GetDiscriminator() const { return GetIndirectExceptionOperand(4, 0); }
+		uint64_t GetImmediate() const { return GetIndirectExceptionOperand(4, 1); }
 	};
 
 
@@ -1376,7 +1382,8 @@ namespace BinaryNinja
 	template <>
 	struct MediumLevelILInstructionAccessor<MLIL_EXCEPTION_UNTYPED> : public MediumLevelILInstructionAccessor<MLIL_SYSCALL_UNTYPED>
 	{
-		uint64_t GetDiscriminator() const { return GetRawOperandAsInteger(4); }
+		uint64_t GetDiscriminator() const { return GetIndirectExceptionOperand(4, 0); }
+		uint64_t GetImmediate() const { return GetIndirectExceptionOperand(4, 1); }
 	};
 
 	template <>
@@ -1476,7 +1483,8 @@ namespace BinaryNinja
 	template <>
 	struct MediumLevelILInstructionAccessor<MLIL_EXCEPTION_SSA> : public MediumLevelILInstructionAccessor<MLIL_SYSCALL_SSA>
 	{
-		uint64_t GetDiscriminator() const { return GetRawOperandAsInteger(4); }
+		uint64_t GetDiscriminator() const { return GetIndirectExceptionOperand(4, 0); }
+		uint64_t GetImmediate() const { return GetIndirectExceptionOperand(4, 1); }
 	};
 
 
@@ -1506,6 +1514,7 @@ namespace BinaryNinja
 	struct MediumLevelILInstructionAccessor<MLIL_EXCEPTION_UNTYPED_SSA> : public MediumLevelILInstructionAccessor<MLIL_SYSCALL_UNTYPED_SSA>
 	{
 		uint64_t GetDiscriminator() const { return GetRawOperandAsInteger(3); }
+		uint64_t GetImmediate() const { return GetRawOperandAsInteger(4); }
 	};
 
 	template <>

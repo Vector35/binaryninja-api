@@ -409,7 +409,7 @@ fn test_exception_emission() {
     let llil = LowLevelILMutableFunction::new(arch, None);
     let discriminators = [0, 1, 0x12340000, u64::MAX];
     for discriminator in discriminators {
-        llil.exception(discriminator).append();
+        llil.exception_with_immediate(discriminator, u64::MAX).append();
     }
     for (index, discriminator) in discriminators.into_iter().enumerate() {
         let instr = llil
@@ -419,6 +419,7 @@ fn test_exception_emission() {
             panic!("Expected architectural Exception");
         };
         assert_eq!(op.discriminator(), discriminator);
+        assert_eq!(op.immediate(), u64::MAX);
         assert!(format!("{:?}", op).contains("discriminator"));
         let mut visited = false;
         instr.visit_tree(&mut |_| {

@@ -1,4 +1,4 @@
-use binaryninja::architecture::{ArchitectureExt, CoreArchitecture};
+use binaryninja::architecture::{Architecture, ArchitectureExt, BranchKind, CoreArchitecture};
 use binaryninja::headless::Session;
 use binaryninja::platform::Platform;
 use binaryninja::types::Type;
@@ -134,10 +134,13 @@ fn test_declarative_exception_models() {
     let arch = CoreArchitecture::by_name("x86_64").unwrap();
     let platform = Platform::new(&arch, "test-exception-models");
     assert!(platform.register_syscall_namespace(1, "hypervisor", None));
-    let kind = 2u64 << 32;
-    let mask = 0xffffffff00000000;
-    assert!(platform.exception_model(kind | 7).is_none());
+    let base_count = platform.exception_models().len();
+    let kind = 2;
+    let mask = u64::MAX;
+    assert!(platform.exception_model_with_immediate(kind, 7).is_none());
     assert!(platform.set_exception_model(ExceptionModelRule {
+        immediate: 0,
+        immediateMask: 0,
         discriminator: kind,
         mask,
         model: ExceptionModel {
@@ -146,9 +149,11 @@ fn test_declarative_exception_models() {
             continuation: ContinueAfterException
         },
     }));
-    assert_eq!(platform.exception_model(kind | 7).unwrap().nameSpace, 1);
+    assert_eq!(platform.exception_model_with_immediate(kind, 7).unwrap().nameSpace, 1);
     assert!(platform.set_exception_model(ExceptionModelRule {
-        discriminator: kind | 7,
+        immediate: 7,
+        immediateMask: u64::MAX,
+        discriminator: kind,
         mask: u64::MAX,
         model: ExceptionModel {
             kind: TrapExceptionModel,
@@ -157,17 +162,17 @@ fn test_declarative_exception_models() {
         },
     }));
     assert_eq!(
-        platform.exception_model(kind | 7).unwrap().kind,
+        platform.exception_model_with_immediate(kind, 7).unwrap().kind,
         TrapExceptionModel
     );
     let snapshot = platform.exception_models();
-    assert_eq!(snapshot.len(), 2);
-    assert!(platform.remove_exception_model(kind | 7, u64::MAX));
+    assert_eq!(snapshot.len(), base_count + 2);
+    assert!(platform.remove_exception_model_with_immediate_rule(kind, u64::MAX, 7, u64::MAX));
     assert_eq!(
-        platform.exception_model(kind | 7).unwrap().kind,
+        platform.exception_model_with_immediate(kind, 7).unwrap().kind,
         SystemCallExceptionModel
     );
-    assert_eq!(snapshot.len(), 2);
+    assert_eq!(snapshot.len(), base_count + 2);
 }
 
 #[test]
@@ -176,34 +181,42 @@ fn test_exception_display_registry_owns_names_and_preserves_models() {
     let _session = Session::new().expect("Failed to initialize session");
     let arch = CoreArchitecture::by_name("x86_64").unwrap();
     let p = Platform::new(&arch, "test-exception-displays");
-    let event = (2u64 << 32) | 7;
-    assert!(p.exception_display(event).is_none());
+    let event = 2;
+    assert!(p.exception_display_with_immediate(event, 7).is_none());
     let broad = ExceptionDisplayRule {
-        discriminator: 2u64 << 32,
-        mask: 0xffffffff00000000,
+        immediate: 0,
+        immediate_mask: 0,
+        discriminator: event,
+        mask: u64::MAX,
         display: ExceptionDisplay {
             name: "hvc".into(),
             value_mask: Some(0xffff),
             value_shift: 0,
+            show_immediate: false,
+            value_from_immediate: false,
         },
     };
     assert!(p.set_exception_display(&broad));
     let exact = ExceptionDisplayRule {
+        immediate: 7,
+        immediate_mask: u64::MAX,
         discriminator: event,
         mask: u64::MAX,
         display: ExceptionDisplay {
             name: "warn_once".into(),
             value_mask: None,
             value_shift: 0,
+            show_immediate: true,
+            value_from_immediate: false,
         },
     };
     assert!(p.set_exception_display(&exact));
     let snapshot = p.exception_displays();
-    let resolved = p.exception_display(event).unwrap();
+    let resolved = p.exception_display_with_immediate(event, 7).unwrap();
     assert_eq!(resolved, exact.display);
-    assert!(p.remove_exception_display(event, u64::MAX));
-    assert_eq!(p.exception_display(event).unwrap(), broad.display);
-    assert_eq!(snapshot[0].display, exact.display);
+    assert!(p.remove_exception_display_with_immediate_rule(event, u64::MAX, 7, u64::MAX));
+    assert_eq!(p.exception_display_with_immediate(event, 7).unwrap(), broad.display);
+    assert!(snapshot.contains(&exact));
     assert_eq!(resolved, exact.display);
     assert!(p.exception_model(event).is_none());
     let invalid = ExceptionDisplayRule {
@@ -211,6 +224,8 @@ fn test_exception_display_registry_owns_names_and_preserves_models() {
             name: "bad\0name".into(),
             value_mask: None,
             value_shift: 0,
+            show_immediate: false,
+            value_from_immediate: false,
         },
         ..exact
     };
@@ -222,11 +237,16 @@ fn test_exception_convention_eligibility() {
     let _session = Session::new().expect("Failed to initialize session");
     let arch = CoreArchitecture::by_name("armv7").unwrap();
     let smccc = arch.calling_convention_by_name("smccc32").unwrap();
-    assert!(arch.is_exception_calling_convention_eligible(&smccc, 2 << 32));
-    assert!(arch.is_exception_calling_convention_eligible(&smccc, 3 << 32));
-    assert!(!arch.is_exception_calling_convention_eligible(&smccc, (2 << 32) | 7));
-    assert!(!arch.is_exception_calling_convention_eligible(&smccc, 1 << 32));
-    let conventions = arch.eligible_exception_calling_conventions(2 << 32);
+    assert!(arch.is_exception_calling_convention_eligible(&smccc, 2));
+    assert!(arch.is_exception_calling_convention_eligible(&smccc, 3));
+    let info = arch.instruction_info(&[0x77, 0x00, 0x40, 0xe1], 0).unwrap(); // hvc #7
+    let BranchKind::ModeledException { discriminator, immediate } = info.branches[0].unwrap().kind else {
+        panic!("expected a modeled exception branch");
+    };
+    assert_eq!((discriminator, immediate), (2, 7));
+    assert!(!arch.is_exception_calling_convention_eligible_with_immediate(&smccc, discriminator, immediate));
+    assert!(!arch.is_exception_calling_convention_eligible(&smccc, 1));
+    let conventions = arch.eligible_exception_calling_conventions(2);
     assert_eq!(conventions.len(), 1);
     assert_eq!(conventions.get(0).name(), "smccc32");
     let event = 0xfedcba9800000000;

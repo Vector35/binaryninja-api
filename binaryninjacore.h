@@ -1171,7 +1171,7 @@ extern "C"
 		FlowGraphIsWorkflowGraph
 	};
 
-	BN_OPTIONS(uint16_t, BNILInstructionAttribute)
+	BN_OPTIONS(uint32_t, BNILInstructionAttribute)
 	{
 		// If present on a store instruction, allows elimination of variables associated with the store
 		ILAllowDeadStoreElimination = 1,
@@ -1220,6 +1220,8 @@ extern "C"
 		ILStackReturn = 0x4000,
 		// The otherwise-unused syscall operand contains a function-local context identifier.
 		ILHasSystemCallContext = 0x8000,
+		// The exception discriminator slot indexes a fixed pair in the IL operand arena.
+		ILHasExceptionOperandPair = 0x10000,
 
 	};
 
@@ -2070,6 +2072,7 @@ extern "C"
 		BNBranchType branchType[BN_MAX_INSTRUCTION_BRANCHES];
 		uint64_t branchTarget[BN_MAX_INSTRUCTION_BRANCHES];
 		BNArchitecture* branchArch[BN_MAX_INSTRUCTION_BRANCHES];  // If null, same architecture as instruction
+		uint64_t branchImmediate[BN_MAX_INSTRUCTION_BRANCHES]; // ModeledExceptionBranch instruction immediate
 	} BNInstructionInfo;
 
 	BN_ENUM(uint32_t, BNLinearSweepAnalysisCapability)
@@ -3763,6 +3766,12 @@ extern "C"
 		BNExceptionContinuation continuation;
 	} BNExceptionModel;
 
+	typedef struct BNExceptionOperands
+	{
+		uint64_t discriminator;
+		uint64_t immediate;
+	} BNExceptionOperands;
+
 	/** Resolved syscall metadata. Returned platform/convention references are owned by the caller. */
 	typedef struct BNSystemCallContext
 	{
@@ -3774,14 +3783,21 @@ extern "C"
 		bool serviceLookup;
 		bool explicitlySelectedConvention;
 		bool forwardArguments;
+		uint64_t immediate;
 	} BNSystemCallContext;
 
 	BINARYNINJACOREAPI void BNFreeSystemCallContext(BNSystemCallContext* context);
 	BINARYNINJACOREAPI bool BNGetLowLevelILSystemCallContext(BNLowLevelILFunction* func, size_t expr, BNSystemCallContext* context);
+	BINARYNINJACOREAPI BNExceptionOperands BNLowLevelILGetExceptionOperands(BNLowLevelILFunction* func, size_t expr);
+	BINARYNINJACOREAPI bool BNLowLevelILSetExceptionOperands(BNLowLevelILFunction* func, size_t expr, uint64_t discriminator, uint64_t immediate);
 	BINARYNINJACOREAPI bool BNSetLowLevelILSystemCallContext(BNLowLevelILFunction* func, size_t expr, const BNSystemCallContext* context);
 	BINARYNINJACOREAPI bool BNGetMediumLevelILSystemCallContext(BNMediumLevelILFunction* func, size_t expr, BNSystemCallContext* context);
+	BINARYNINJACOREAPI BNExceptionOperands BNMediumLevelILGetExceptionOperands(BNMediumLevelILFunction* func, size_t expr);
+	BINARYNINJACOREAPI bool BNMediumLevelILSetExceptionOperands(BNMediumLevelILFunction* func, size_t expr, uint64_t discriminator, uint64_t immediate);
 	BINARYNINJACOREAPI bool BNSetMediumLevelILSystemCallContext(BNMediumLevelILFunction* func, size_t expr, const BNSystemCallContext* context);
 	BINARYNINJACOREAPI bool BNGetHighLevelILSystemCallContext(BNHighLevelILFunction* func, size_t expr, BNSystemCallContext* context);
+	BINARYNINJACOREAPI BNExceptionOperands BNHighLevelILGetExceptionOperands(BNHighLevelILFunction* func, size_t expr);
+	BINARYNINJACOREAPI bool BNHighLevelILSetExceptionOperands(BNHighLevelILFunction* func, size_t expr, uint64_t discriminator, uint64_t immediate);
 	BINARYNINJACOREAPI bool BNSetHighLevelILSystemCallContext(BNHighLevelILFunction* func, size_t expr, const BNSystemCallContext* context);
 
 	typedef struct BNExceptionModelRule
@@ -3789,6 +3805,8 @@ extern "C"
 		uint64_t discriminator;
 		uint64_t mask;
 		BNExceptionModel model;
+		uint64_t immediate;
+		uint64_t immediateMask;
 	} BNExceptionModelRule;
 
 	/** Owned exception presentation metadata. Returned names are freed with the matching display free API. */
@@ -3798,6 +3816,8 @@ extern "C"
 		bool hasValue;
 		uint64_t valueMask;
 		uint8_t valueShift;
+		bool showImmediate;
+		bool valueFromImmediate;
 	} BNExceptionDisplay;
 
 	typedef struct BNExceptionDisplayRule
@@ -3805,6 +3825,8 @@ extern "C"
 		uint64_t discriminator;
 		uint64_t mask;
 		BNExceptionDisplay display;
+		uint64_t immediate;
+		uint64_t immediateMask;
 	} BNExceptionDisplayRule;
 
 	/** A platform syscall ABI. Namespace 0 is always present and is named "default". */
@@ -8650,13 +8672,13 @@ extern "C"
 	    BNArchitecture* arch, const char* name, BNCustomCallingConvention* cc);
 	BINARYNINJACOREAPI void BNRegisterCallingConvention(BNArchitecture* arch, BNCallingConvention* cc);
 	BINARYNINJACOREAPI bool BNRegisterExceptionCallingConvention(BNArchitecture* arch, BNCallingConvention* cc,
-		uint64_t discriminator, uint64_t mask);
+		uint64_t discriminator, uint64_t mask, uint64_t immediate, uint64_t immediateMask);
 	BINARYNINJACOREAPI bool BNUnregisterExceptionCallingConvention(BNArchitecture* arch, BNCallingConvention* cc,
-		uint64_t discriminator, uint64_t mask);
+		uint64_t discriminator, uint64_t mask, uint64_t immediate, uint64_t immediateMask);
 	BINARYNINJACOREAPI bool BNIsExceptionCallingConventionEligible(BNArchitecture* arch, BNCallingConvention* cc,
-		uint64_t discriminator);
+		uint64_t discriminator, uint64_t immediate);
 	BINARYNINJACOREAPI BNCallingConvention** BNGetEligibleExceptionCallingConventions(BNArchitecture* arch,
-		uint64_t discriminator, size_t* count);
+		uint64_t discriminator, uint64_t immediate, size_t* count);
 	BINARYNINJACOREAPI BNCallingConvention* BNNewCallingConventionReference(BNCallingConvention* cc);
 	BINARYNINJACOREAPI void BNFreeCallingConvention(BNCallingConvention* cc);
 
@@ -8802,25 +8824,23 @@ extern "C"
 	BINARYNINJACOREAPI BNCallingConvention* BNGetPlatformFastcallCallingConvention(BNPlatform* platform);
 	BINARYNINJACOREAPI BNCallingConvention** BNGetPlatformCallingConventions(BNPlatform* platform, size_t* count);
 	BINARYNINJACOREAPI BNCallingConvention* BNGetPlatformSystemCallConvention(BNPlatform* platform);
-	// Rules match (discriminator & mask) == rule.discriminator. The most specific mask wins.
-	// Equal-specificity overlapping rules are rejected. Replacing an identical key is allowed.
-	// Display rules use the same mask matching/specificity as exception models, without affecting analysis.
 	BINARYNINJACOREAPI bool BNSetPlatformExceptionDisplay(BNPlatform* platform, const BNExceptionDisplayRule* rule);
-	BINARYNINJACOREAPI bool BNRemovePlatformExceptionDisplay(BNPlatform* platform, uint64_t discriminator, uint64_t mask);
-	BINARYNINJACOREAPI BNExceptionDisplay* BNGetPlatformExceptionDisplay(BNPlatform* platform, uint64_t discriminator);
+	BINARYNINJACOREAPI bool BNRemovePlatformExceptionDisplay(BNPlatform* platform, uint64_t discriminator, uint64_t mask, uint64_t immediate, uint64_t immediateMask);
+	BINARYNINJACOREAPI BNExceptionDisplay* BNGetPlatformExceptionDisplay(BNPlatform* platform, uint64_t discriminator, uint64_t immediate);
 	BINARYNINJACOREAPI void BNFreeExceptionDisplay(BNExceptionDisplay* display);
 	BINARYNINJACOREAPI BNExceptionDisplayRule* BNGetPlatformExceptionDisplays(BNPlatform* platform, size_t* count);
 	BINARYNINJACOREAPI void BNFreeExceptionDisplayRuleList(BNExceptionDisplayRule* rules, size_t count);
 
 	BINARYNINJACOREAPI bool BNSetPlatformExceptionModel(BNPlatform* platform, const BNExceptionModelRule* rule);
-	BINARYNINJACOREAPI bool BNRemovePlatformExceptionModel(BNPlatform* platform, uint64_t discriminator, uint64_t mask);
+	BINARYNINJACOREAPI bool BNRemovePlatformExceptionModel(BNPlatform* platform, uint64_t discriminator, uint64_t mask, uint64_t immediate, uint64_t immediateMask);
 	BINARYNINJACOREAPI BNExceptionModelRule* BNGetPlatformExceptionModels(BNPlatform* platform, size_t* count);
 	BINARYNINJACOREAPI void BNFreeExceptionModelRuleList(BNExceptionModelRule* rules);
-	BINARYNINJACOREAPI bool BNGetPlatformExceptionModel(BNPlatform* platform, uint64_t discriminator, BNExceptionModel* model);
-	BINARYNINJACOREAPI bool BNGetFunctionExceptionModel(BNFunction* function, uint64_t discriminator, BNExceptionModel* model);
+	BINARYNINJACOREAPI bool BNGetPlatformExceptionModel(BNPlatform* platform, uint64_t discriminator, uint64_t immediate, BNExceptionModel* model);
+	BINARYNINJACOREAPI bool BNGetFunctionExceptionModel(BNFunction* function, uint64_t discriminator, uint64_t immediate, BNExceptionModel* model);
 	BINARYNINJACOREAPI bool BNIsFunctionSystemCallAt(BNFunction* function, uint64_t address);
 	BINARYNINJACOREAPI BNCallingConvention* BNGetSystemCallCallingConventionAt(BNFunction* function, uint64_t address);
 	BINARYNINJACOREAPI bool BNGetFunctionExceptionModelAt(BNFunction* function, uint64_t address, BNExceptionModel* model);
+	BINARYNINJACOREAPI bool BNGetFunctionExceptionOperandsAt(BNFunction* function, uint64_t address, BNExceptionOperands* operands);
 	BINARYNINJACOREAPI bool BNGetFunctionExceptionDiscriminatorAt(BNFunction* function, uint64_t address, uint64_t* discriminator);
 	BINARYNINJACOREAPI BNCallingConvention* BNGetUserExceptionCallingConvention(BNFunction* function, uint64_t address);
 	BINARYNINJACOREAPI BNCallingConvention* BNGetExceptionCallingConventionAt(BNFunction* function, uint64_t address);

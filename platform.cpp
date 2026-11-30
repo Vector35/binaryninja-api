@@ -936,9 +936,9 @@ bool Platform::SetExceptionModel(const BNExceptionModelRule& rule)
 }
 
 
-bool Platform::RemoveExceptionModel(uint64_t discriminator, uint64_t mask)
+bool Platform::RemoveExceptionModel(uint64_t discriminator, uint64_t mask, uint64_t immediate, uint64_t immediateMask)
 {
-	return BNRemovePlatformExceptionModel(m_object, discriminator, mask);
+	return BNRemovePlatformExceptionModel(m_object, discriminator, mask, immediate, immediateMask);
 }
 
 
@@ -952,10 +952,10 @@ std::vector<BNExceptionModelRule> Platform::GetExceptionModels() const
 }
 
 
-std::optional<BNExceptionModel> Platform::GetExceptionModel(uint64_t discriminator) const
+std::optional<BNExceptionModel> Platform::GetExceptionModel(uint64_t discriminator, uint64_t immediate) const
 {
 	BNExceptionModel result;
-	if (!BNGetPlatformExceptionModel(m_object, discriminator, &result))
+	if (!BNGetPlatformExceptionModel(m_object, discriminator, immediate, &result))
 		return std::nullopt;
 	return result;
 }
@@ -967,26 +967,28 @@ bool Platform::SetExceptionDisplay(const ExceptionDisplayRule& rule)
 		return false;
 	BNExceptionDisplayRule raw {rule.discriminator, rule.mask,
 		{const_cast<char*>(rule.display.name.c_str()), rule.display.valueMask.has_value(),
-		 rule.display.valueMask.value_or(0), rule.display.valueShift}};
+		 rule.display.valueMask.value_or(0), rule.display.valueShift, rule.display.showImmediate, rule.display.valueFromImmediate},
+		rule.immediate, rule.immediateMask};
 	return BNSetPlatformExceptionDisplay(m_object, &raw);
 }
 
 
-bool Platform::RemoveExceptionDisplay(uint64_t discriminator, uint64_t mask)
+bool Platform::RemoveExceptionDisplay(uint64_t discriminator, uint64_t mask, uint64_t immediate, uint64_t immediateMask)
 {
-	return BNRemovePlatformExceptionDisplay(m_object, discriminator, mask);
+	return BNRemovePlatformExceptionDisplay(m_object, discriminator, mask, immediate, immediateMask);
 }
 
 
 static ExceptionDisplay FromAPIExceptionDisplay(const BNExceptionDisplay& display)
 {
-	return {display.name, display.hasValue ? std::optional<uint64_t>(display.valueMask) : std::nullopt, display.valueShift};
+	return {display.name, display.hasValue ? std::optional<uint64_t>(display.valueMask) : std::nullopt,
+		display.valueShift, display.showImmediate, display.valueFromImmediate};
 }
 
 
-std::optional<ExceptionDisplay> Platform::GetExceptionDisplay(uint64_t discriminator) const
+std::optional<ExceptionDisplay> Platform::GetExceptionDisplay(uint64_t discriminator, uint64_t immediate) const
 {
-	auto display = BNGetPlatformExceptionDisplay(m_object, discriminator);
+	auto display = BNGetPlatformExceptionDisplay(m_object, discriminator, immediate);
 	if (!display)
 		return std::nullopt;
 	auto result = FromAPIExceptionDisplay(*display);
@@ -1002,7 +1004,8 @@ std::vector<ExceptionDisplayRule> Platform::GetExceptionDisplays() const
 	std::vector<ExceptionDisplayRule> result;
 	result.reserve(count);
 	for (size_t i = 0; i < count; i++)
-		result.push_back({rules[i].discriminator, rules[i].mask, FromAPIExceptionDisplay(rules[i].display)});
+		result.push_back({rules[i].discriminator, rules[i].mask, FromAPIExceptionDisplay(rules[i].display),
+			rules[i].immediate, rules[i].immediateMask});
 	BNFreeExceptionDisplayRuleList(rules, count);
 	return result;
 }

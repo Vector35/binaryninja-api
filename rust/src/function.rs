@@ -370,6 +370,15 @@ impl Function {
             .then_some(value)
     }
 
+    pub fn exception_operands_at(&self, address: u64) -> Option<(u64, u64)> {
+        let mut operands = BNExceptionOperands {
+            discriminator: 0,
+            immediate: 0,
+        };
+        unsafe { BNGetFunctionExceptionOperandsAt(self.handle, address, &mut operands) }
+            .then_some((operands.discriminator, operands.immediate))
+    }
+
     pub fn user_exception_calling_convention(&self, address: u64) -> Option<Ref<CoreCallingConvention>> {
         let value = unsafe { BNGetUserExceptionCallingConvention(self.handle, address) };
         if value.is_null() {
@@ -444,9 +453,17 @@ impl Function {
 
     /// Resolve an exception using this function's analysis settings.
     pub fn exception_model(&self, discriminator: u64) -> Option<crate::platform::ExceptionModel> {
+        self.exception_model_with_immediate(discriminator, 0)
+    }
+
+    pub fn exception_model_with_immediate(
+        &self,
+        discriminator: u64,
+        immediate: u64,
+    ) -> Option<crate::platform::ExceptionModel> {
         let mut model = std::mem::MaybeUninit::uninit();
         unsafe {
-            BNGetFunctionExceptionModel(self.handle, discriminator, model.as_mut_ptr())
+            BNGetFunctionExceptionModel(self.handle, discriminator, immediate, model.as_mut_ptr())
                 .then(|| model.assume_init())
         }
     }

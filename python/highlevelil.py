@@ -333,9 +333,9 @@ class HighLevelILInstruction(BaseILInstruction):
 	        ("left", "expr"), ("right", "expr")
 	    ], HighLevelILOperation.HLIL_FCMP_UO: [("left", "expr"), ("right", "expr")],
 
-	    HighLevelILOperation.HLIL_EXCEPTION: [("params", "expr_list"), ("discriminator", "int")],
+	    HighLevelILOperation.HLIL_EXCEPTION: [("params", "expr_list"), ("discriminator", "int"), ("immediate", "int")],
 	    HighLevelILOperation.HLIL_EXCEPTION_SSA: [
-	        ("params", "expr_list"), ("dest_memory", "int"), ("src_memory", "int"), ("discriminator", "int")
+	        ("params", "expr_list"), ("dest_memory", "int"), ("src_memory", "int"), ("discriminator", "int"), ("immediate", "int")
 	    ],
 }
 
@@ -2282,6 +2282,10 @@ class HighLevelILException(HighLevelILInstruction):
 		return self.core_instr.operands[2]
 
 	@property
+	def immediate(self) -> int:
+		return self.core_instr.operands[3]
+
+	@property
 	def params(self) -> List[HighLevelILInstruction]:
 		return self._get_expr_list(0, 1)
 
@@ -2289,6 +2293,7 @@ class HighLevelILException(HighLevelILInstruction):
 	def detailed_operands(self) -> List[Tuple[str, HighLevelILOperandType, str]]:
 		return [
 			('discriminator', self.discriminator, 'int'),
+			('immediate', self.immediate, 'int'),
 			("params", self.params, "List[HighLevelILInstruction]"),
 		]
 
@@ -2321,7 +2326,11 @@ class HighLevelILSyscallSsa(HighLevelILInstruction, Syscall, SSA):
 class HighLevelILExceptionSsa(HighLevelILInstruction, SSA):
 	@property
 	def discriminator(self) -> int:
-		return self.core_instr.operands[4]
+		return core.BNHighLevelILGetExceptionOperands(self.function.handle, self.expr_index).discriminator
+
+	@property
+	def immediate(self) -> int:
+		return core.BNHighLevelILGetExceptionOperands(self.function.handle, self.expr_index).immediate
 
 	@property
 	def params(self) -> List[HighLevelILInstruction]:
@@ -2339,6 +2348,7 @@ class HighLevelILExceptionSsa(HighLevelILInstruction, SSA):
 	def detailed_operands(self) -> List[Tuple[str, HighLevelILOperandType, str]]:
 		return [
 			('discriminator', self.discriminator, 'int'),
+			('immediate', self.immediate, 'int'),
 			("params", self.params, "List[HighLevelILInstruction]"),
 			("dest_memory", self.dest_memory, "int"),
 			("src_memory", self.src_memory, "int"),
@@ -4465,16 +4475,19 @@ class HighLevelILFunction:
 
 
 	def exception(
-		self, discriminator: int, params: List[ExpressionIndex], loc: Optional['ILSourceLocation'] = None
+		self, discriminator: int, params: List[ExpressionIndex], loc: Optional['ILSourceLocation'] = None, *, immediate: int = 0
 	) -> ExpressionIndex:
 		"""Build an exception retaining its architectural discriminator and explicit operands."""
 		if not isinstance(discriminator, int) or not 0 <= discriminator <= 0xffffffffffffffff:
 			raise ValueError("Exception discriminator must be a uint64")
+		if not isinstance(immediate, int) or not 0 <= immediate <= 0xffffffffffffffff:
+			raise ValueError("Exception immediate must be a uint64")
 		return self.expr(
 			HighLevelILOperation.HLIL_EXCEPTION,
 			len(params),
 			self.add_operand_list(params),
 			discriminator,
+			immediate,
 			size=0,
 			source_location=loc
 		)

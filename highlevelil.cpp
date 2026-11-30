@@ -32,6 +32,12 @@ std::optional<SystemCallContext> HighLevelILFunction::GetSystemCallContext(size_
 	return SystemCallContext::FromAPI(context);
 }
 
+bool HighLevelILFunction::SetExceptionOperands(size_t expr, uint64_t discriminator, uint64_t immediate)
+{
+	return BNHighLevelILSetExceptionOperands(m_object, expr, discriminator, immediate);
+}
+
+
 bool HighLevelILFunction::SetSystemCallContext(size_t expr, const std::optional<SystemCallContext>& context)
 {
 	BNSystemCallContext raw = context ? context->ToAPI() : BNSystemCallContext{};

@@ -251,6 +251,7 @@ namespace BinaryNinja
 		OffsetLowLevelOperandUsage,
 		ConstraintLowLevelOperandUsage,
 		DiscriminatorLowLevelOperandUsage,
+		ImmediateLowLevelOperandUsage,
 	};
 }  // namespace BinaryNinjaCore
 
@@ -756,6 +757,7 @@ namespace BinaryNinja
 		LowLevelILOperandList GetOperands() const;
 
 		uint64_t GetRawOperandAsInteger(size_t operand) const;
+		uint64_t GetIndirectExceptionOperand(size_t slot, size_t word) const;
 		uint32_t GetRawOperandAsRegister(size_t operand) const;
 		size_t GetRawOperandAsIndex(size_t operand) const;
 		BNLowLevelILFlagCondition GetRawOperandAsFlagCondition(size_t operand) const;
@@ -1033,6 +1035,11 @@ namespace BinaryNinja
 			return As<N>().GetDiscriminator();
 		}
 		template <BNLowLevelILOperation N>
+		uint64_t GetImmediate() const
+		{
+			return As<N>().GetImmediate();
+		}
+		template <BNLowLevelILOperation N>
 		int64_t GetVector() const
 		{
 			return As<N>().GetVector();
@@ -1219,6 +1226,7 @@ namespace BinaryNinja
 		int64_t GetConstant() const;
 		uint64_t GetOffset() const;
 		uint64_t GetDiscriminator() const;
+		uint64_t GetImmediate() const;
 		std::optional<SystemCallContext> GetSystemCallContext() const;
 		int64_t GetVector() const;
 		int64_t GetStackAdjustment() const;
@@ -1702,6 +1710,7 @@ namespace BinaryNinja
 	struct LowLevelILInstructionAccessor<LLIL_EXCEPTION> : public LowLevelILInstructionBase
 	{
 		uint64_t GetDiscriminator() const { return GetRawOperandAsInteger(0); }
+		uint64_t GetImmediate() const { return GetRawOperandAsInteger(1); }
 	};
 
 	template <>
@@ -1758,7 +1767,8 @@ namespace BinaryNinja
 	template <>
 	struct LowLevelILInstructionAccessor<LLIL_EXCEPTION_SSA> : public LowLevelILInstructionAccessor<LLIL_SYSCALL_SSA>
 	{
-		uint64_t GetDiscriminator() const { return GetRawOperandAsInteger(3); }
+		uint64_t GetDiscriminator() const { return GetIndirectExceptionOperand(3, 0); }
+		uint64_t GetImmediate() const { return GetIndirectExceptionOperand(3, 1); }
 	};
 
 

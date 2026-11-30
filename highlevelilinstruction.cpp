@@ -97,6 +97,7 @@ static constexpr std::array s_operandTypeForUsage = {
 	OperandUsageType{DestMemoryVersionHighLevelOperandUsage, IndexHighLevelOperand},
 	OperandUsageType{ConstraintHighLevelOperandUsage, ConstraintHighLevelOperand},
 	OperandUsageType{DiscriminatorHighLevelOperandUsage, IntegerHighLevelOperand},
+	OperandUsageType{ImmediateHighLevelOperandUsage, IntegerHighLevelOperand},
 };
 
 static_assert(std::is_sorted(s_operandTypeForUsage.begin(), s_operandTypeForUsage.end()),
@@ -116,8 +117,11 @@ struct HighLevelILOperationTraits
 	using OperandUsage = HighLevelILOperandUsage;
 	static constexpr size_t MaxOperands = 5;
 
-	static constexpr uint8_t GetOperandIndexAdvance(OperandUsage usage, size_t /* operandIndex */)
+	static constexpr uint8_t GetOperandIndexAdvance(OperandUsage usage, size_t /* operandIndex */, uint8_t slot)
 	{
+		if (usage == DiscriminatorHighLevelOperandUsage && slot == 4)
+			return 0;
+
 		if (usage == PartialSSAVariableSourceHighLevelOperandUsage)
 		{
 			// SSA variables are usually two slots, but this one has previously defined
@@ -285,8 +289,8 @@ static constexpr std::array s_instructionOperandUsage = {
 	OperandUsage{HLIL_MINU, {LeftExprHighLevelOperandUsage, RightExprHighLevelOperandUsage}},
 	OperandUsage{HLIL_MAXU, {LeftExprHighLevelOperandUsage, RightExprHighLevelOperandUsage}},
 	OperandUsage{HLIL_ABS, {SourceExprHighLevelOperandUsage}},
-	OperandUsage{HLIL_EXCEPTION, {ParameterExprsHighLevelOperandUsage, DiscriminatorHighLevelOperandUsage}},
-	OperandUsage{HLIL_EXCEPTION_SSA, {ParameterExprsHighLevelOperandUsage, DestMemoryVersionHighLevelOperandUsage, SourceMemoryVersionHighLevelOperandUsage, DiscriminatorHighLevelOperandUsage}},
+	OperandUsage{HLIL_EXCEPTION, {ParameterExprsHighLevelOperandUsage, DiscriminatorHighLevelOperandUsage, ImmediateHighLevelOperandUsage}},
+	OperandUsage{HLIL_EXCEPTION_SSA, {ParameterExprsHighLevelOperandUsage, DestMemoryVersionHighLevelOperandUsage, SourceMemoryVersionHighLevelOperandUsage, DiscriminatorHighLevelOperandUsage, ImmediateHighLevelOperandUsage}},
 };
 
 
@@ -589,6 +593,10 @@ uint64_t HighLevelILOperand::GetInteger() const
 {
 	if (m_type != IntegerHighLevelOperand)
 		throw HighLevelILInstructionAccessException();
+	if (m_usage == DiscriminatorHighLevelOperandUsage)
+		return m_instr.GetDiscriminator();
+	if (m_usage == ImmediateHighLevelOperandUsage)
+		return m_instr.GetImmediate();
 	return m_instr.GetRawOperandAsInteger(m_operandIndex);
 }
 
@@ -1639,7 +1647,7 @@ ExprId HighLevelILInstruction::CopyTo(
 	case HLIL_EXCEPTION:
 		for (auto i : GetParameterExprs<HLIL_EXCEPTION>())
 			params.push_back(subExprHandler(i));
-		return dest->Exception(params, GetDiscriminator(), loc);
+		return dest->Exception(params, GetDiscriminator(), GetImmediate(), loc);
 	case HLIL_TAILCALL:
 		for (auto i : GetParameterExprs<HLIL_TAILCALL>())
 			params.push_back(subExprHandler(i));
@@ -1659,7 +1667,7 @@ ExprId HighLevelILInstruction::CopyTo(
 		for (auto i : GetParameterExprs<HLIL_EXCEPTION_SSA>())
 			params.push_back(subExprHandler(i));
 		return dest->ExceptionSSA(
-		    params, GetDestMemoryVersion<HLIL_EXCEPTION_SSA>(), GetSourceMemoryVersion<HLIL_EXCEPTION_SSA>(), GetDiscriminator(), loc);
+		    params, GetDestMemoryVersion<HLIL_EXCEPTION_SSA>(), GetSourceMemoryVersion<HLIL_EXCEPTION_SSA>(), GetDiscriminator(), GetImmediate(), loc);
 	case HLIL_RET:
 		for (auto i : GetSourceExprs<HLIL_RET>())
 			params.push_back(subExprHandler(i));
@@ -1830,7 +1838,7 @@ bool HighLevelILInstruction::operator<(const HighLevelILInstruction& other) cons
 				auto convention = context.callingConvention ? context.callingConvention->GetObject() : nullptr;
 #endif
 				return std::tuple{reinterpret_cast<uintptr_t>(platform), reinterpret_cast<uintptr_t>(convention),
-					context.nameSpace, context.hasExceptionOrigin, context.discriminator,
+					context.nameSpace, context.hasExceptionOrigin, context.discriminator, context.immediate,
 					context.serviceLookup, context.explicitlySelectedConvention, context.forwardArguments};
 			};
 			if (key(*left) != key(*right)) return key(*left) < key(*right);
@@ -2206,6 +2214,8 @@ bool HighLevelILInstruction::operator<(const HighLevelILInstruction& other) cons
 	case HLIL_EXCEPTION:
 		if (GetDiscriminator() != other.GetDiscriminator())
 			return GetDiscriminator() < other.GetDiscriminator();
+		if (GetImmediate() != other.GetImmediate())
+			return GetImmediate() < other.GetImmediate();
 		return CompareExprList(GetParameterExprs<HLIL_EXCEPTION>(), other.GetParameterExprs<HLIL_EXCEPTION>());
 	case HLIL_TAILCALL:
 		if (GetDestExpr<HLIL_TAILCALL>() < other.GetDestExpr<HLIL_TAILCALL>())
@@ -2247,6 +2257,8 @@ bool HighLevelILInstruction::operator<(const HighLevelILInstruction& other) cons
 	case HLIL_EXCEPTION_SSA:
 		if (GetDiscriminator() != other.GetDiscriminator())
 			return GetDiscriminator() < other.GetDiscriminator();
+		if (GetImmediate() != other.GetImmediate())
+			return GetImmediate() < other.GetImmediate();
 		if (GetDestMemoryVersion<HLIL_EXCEPTION_SSA>() < other.GetDestMemoryVersion<HLIL_EXCEPTION_SSA>())
 			return true;
 		if (other.GetDestMemoryVersion<HLIL_EXCEPTION_SSA>() < GetDestMemoryVersion<HLIL_EXCEPTION_SSA>())
@@ -2717,12 +2729,33 @@ int64_t HighLevelILInstruction::GetVector() const
 	throw HighLevelILInstructionAccessException();
 }
 
+uint64_t HighLevelILInstructionBase::GetIndirectExceptionOperand(size_t slot, size_t word) const
+{
+	if (attributes & ILHasExceptionOperandPair)
+		return HighLevelILIntegerList(function, operands[slot], 2)[word];
+	return word == 0 ? operands[slot] : 0;
+}
+
+
 uint64_t HighLevelILInstruction::GetDiscriminator() const
 {
-	size_t operandIndex;
-	if (GetOperandIndexForUsage(DiscriminatorHighLevelOperandUsage, operandIndex))
-		return GetRawOperandAsInteger(operandIndex);
-	throw HighLevelILInstructionAccessException();
+	switch (operation)
+	{
+	case HLIL_EXCEPTION: return GetDiscriminator<HLIL_EXCEPTION>();
+	case HLIL_EXCEPTION_SSA: return GetDiscriminator<HLIL_EXCEPTION_SSA>();
+	default: throw HighLevelILInstructionAccessException();
+	}
+}
+
+
+uint64_t HighLevelILInstruction::GetImmediate() const
+{
+	switch (operation)
+	{
+	case HLIL_EXCEPTION: return GetImmediate<HLIL_EXCEPTION>();
+	case HLIL_EXCEPTION_SSA: return GetImmediate<HLIL_EXCEPTION_SSA>();
+	default: throw HighLevelILInstructionAccessException();
+	}
 }
 
 
@@ -3491,7 +3524,13 @@ ExprId HighLevelILFunction::Syscall(const vector<ExprId>& params, const ILSource
 
 ExprId HighLevelILFunction::Exception(const vector<ExprId>& params, uint64_t discriminator, const ILSourceLocation& loc)
 {
-	return AddExprWithLocation(HLIL_EXCEPTION, loc, 0, params.size(), AddOperandList(params), discriminator);
+	return Exception(params, discriminator, 0, loc);
+}
+
+
+ExprId HighLevelILFunction::Exception(const vector<ExprId>& params, uint64_t discriminator, uint64_t immediate, const ILSourceLocation& loc)
+{
+	return AddExprWithLocation(HLIL_EXCEPTION, loc, 0, params.size(), AddOperandList(params), discriminator, immediate);
 }
 
 
@@ -3521,8 +3560,18 @@ ExprId HighLevelILFunction::SyscallSSA(
 ExprId HighLevelILFunction::ExceptionSSA(
     const vector<ExprId>& params, size_t destMemVersion, size_t srcMemVersion, uint64_t discriminator, const ILSourceLocation& loc)
 {
-	return AddExprWithLocation(
+	return ExceptionSSA(params, destMemVersion, srcMemVersion, discriminator, 0, loc);
+}
+
+
+ExprId HighLevelILFunction::ExceptionSSA(
+    const vector<ExprId>& params, size_t destMemVersion, size_t srcMemVersion, uint64_t discriminator, uint64_t immediate, const ILSourceLocation& loc)
+{
+	auto expr = AddExprWithLocation(
 	    HLIL_EXCEPTION_SSA, loc, 0, params.size(), AddOperandList(params), destMemVersion, srcMemVersion, discriminator);
+	if (immediate)
+		SetExceptionOperands(expr, discriminator, immediate);
+	return expr;
 }
 
 

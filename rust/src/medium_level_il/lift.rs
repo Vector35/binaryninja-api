@@ -549,6 +549,7 @@ impl MediumLevelILLiftedInstruction {
             ],
             Exception(op) => vec![
                 ("discriminator", Operand::Int(op.discriminator)),
+                ("immediate", Operand::Int(op.immediate)),
                 ("output", Operand::ExprList(op.output.clone())),
                 ("params", Operand::ExprList(op.params.clone())),
             ],
@@ -591,6 +592,7 @@ impl MediumLevelILLiftedInstruction {
             ],
             ExceptionSsa(op) => vec![
                 ("discriminator", Operand::Int(op.discriminator)),
+                ("immediate", Operand::Int(op.immediate)),
                 ("output", Operand::ExprList(op.output.clone())),
                 ("params", Operand::ExprList(op.params.clone())),
                 ("src_memory", Operand::Int(op.src_memory)),
@@ -602,6 +604,7 @@ impl MediumLevelILLiftedInstruction {
             ],
             ExceptionUntypedSsa(op) => vec![
                 ("discriminator", Operand::Int(op.discriminator)),
+                ("immediate", Operand::Int(op.immediate)),
                 ("output", Operand::ExprList(op.output.clone())),
                 ("params", Operand::ExprList(op.params.clone())),
                 ("stack", Operand::Expr(*op.stack.clone())),
@@ -625,6 +628,7 @@ impl MediumLevelILLiftedInstruction {
             }
             ExceptionUntyped(op) => vec![
                 ("discriminator", Operand::Int(op.discriminator)),
+                ("immediate", Operand::Int(op.immediate)),
                 ("output", Operand::ExprList(op.output.clone())),
                 ("params", Operand::ExprList(op.params.clone())),
                 ("stack", Operand::Expr(*op.stack.clone())),

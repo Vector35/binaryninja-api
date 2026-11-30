@@ -752,7 +752,7 @@ void PseudoRustFunction::GetExprText(const HighLevelILInstruction& instr, HighLe
 		{
 			auto display = instr;
 			display.operation = HLIL_EXCEPTION;
-			display.operands[2] = context->discriminator;
+
 			GetExprText(display, tokens, settings, precedence, exprType, signedHint);
 			return;
 		}
@@ -2900,20 +2900,28 @@ void PseudoRustFunction::GetExprText(const HighLevelILInstruction& instr, HighLe
 	case HLIL_EXCEPTION:
 		[&]() {
 			auto context = instr.GetSystemCallContext();
+			auto discriminator = context && context->hasExceptionOrigin ? context->discriminator : instr.GetDiscriminator();
+			auto immediate = context && context->hasExceptionOrigin ? context->immediate : instr.GetImmediate();
 			auto displayPlatform = context ? context->platform : (GetFunction() ? GetFunction()->GetPlatform() : GetArchitecture()->GetStandalonePlatform());
-			auto display = displayPlatform->GetExceptionDisplayOrDefault(instr.GetDiscriminator());
-			auto displayValue = display.GetValue(instr.GetDiscriminator());
+			auto display = displayPlatform->GetExceptionDisplayOrDefault(discriminator, immediate);
+			auto displayValue = display.GetValue(discriminator, immediate);
 			if (displayValue == 0 && (context ? !!context->callingConvention : GetFunction() && GetFunction()->GetExceptionCallingConventionAt(instr.address)))
 				displayValue.reset();
 			tokens.Append(KeywordToken, display.name);
 			tokens.AppendOpenParen();
 			if (displayValue)
 				tokens.Append(IntegerToken, fmt::format("{:#x}", *displayValue), *displayValue, 8);
-			if (displayValue && instr.GetParameterExprs().size() != 0)
+			if (display.showImmediate)
+			{
+				if (displayValue)
+					tokens.Append(TextToken, ", ");
+				tokens.Append(IntegerToken, fmt::format("{:#x}", immediate), immediate, 8);
+			}
+			if ((displayValue || display.showImmediate) && instr.GetParameterExprs().size() != 0)
 				tokens.Append(TextToken, ", ");
 			const auto operandList = instr.GetParameterExprs<HLIL_EXCEPTION>();
 			auto exceptionModel = context ? std::optional<BNExceptionModel>({context->serviceLookup ? SystemCallExceptionModel : TrapExceptionModel, context->nameSpace, ContinueAfterException})
-				: (GetFunction() ? GetFunction()->GetPlatform()->GetExceptionModel(instr.GetDiscriminator()) : std::nullopt);
+				: (GetFunction() ? GetFunction()->GetPlatform()->GetExceptionModel(discriminator, immediate) : std::nullopt);
 			vector<FunctionParameter> namedParams;
 			bool skipSyscallNumber = false;
 			if (exceptionModel && exceptionModel->kind == SystemCallExceptionModel && (operandList.size() > 0) && operandList[0].GetValue().IsConstant())

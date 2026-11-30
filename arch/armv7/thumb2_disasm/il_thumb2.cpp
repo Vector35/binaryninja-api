@@ -2588,8 +2588,8 @@ bool GetLowLevelILForThumbInstruction(Architecture* arch, LowLevelILFunction& il
 		WriteBitClearOperand(il, instr, !ifThenBlock);
 		break;
 	case armv7::ARMV7_BKPT:
-		il.AddInstruction(il.Exception(Armv7Exception::Encode(Armv7Exception::Breakpoint,
-			instr->fields[instr->format->operands[0].field0])));
+		il.AddInstruction(il.Exception(Armv7Exception::Breakpoint,
+			instr->fields[instr->format->operands[0].field0]));
 		break;
 	case armv7::ARMV7_BL:
 	case armv7::ARMV7_BLX:
@@ -3767,14 +3767,14 @@ bool GetLowLevelILForThumbInstruction(Architecture* arch, LowLevelILFunction& il
 			ReadArithOperand(il, instr, 1), ifThenBlock ? 0 : IL_FLAGWRITE_ALL)));
 		break;
 	case armv7::ARMV7_SVC:
-		il.AddInstruction(il.Exception(Armv7Exception::Encode(Armv7Exception::Svc,
-			instr->fields[instr->format->operands[0].field0])));
+		il.AddInstruction(il.Exception(Armv7Exception::Svc,
+			instr->fields[instr->format->operands[0].field0]));
 		break;
 	case armv7::ARMV7_HVC:
 	case armv7::ARMV7_SMC:
-		il.AddInstruction(il.Exception(Armv7Exception::Encode(
+		il.AddInstruction(il.Exception(
 			instr->mnem == armv7::ARMV7_HVC ? Armv7Exception::Hvc : Armv7Exception::Smc,
-			instr->fields[instr->format->operands[0].field0])));
+			instr->fields[instr->format->operands[0].field0]));
 		break;
 	case armv7::ARMV7_SXTAB:
 		il.AddInstruction(WriteArithOperand(il, instr, il.Add(4, ReadILOperand(il, instr, 1), il.SignExtend(4, il.LowPart(1, ReadRotatedOperand(il, instr, 2))))));

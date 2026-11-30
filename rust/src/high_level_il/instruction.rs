@@ -609,6 +609,7 @@ impl HighLevelILInstruction {
             }),
             HLIL_EXCEPTION => Op::Exception(Exception {
                 discriminator: op.operands[2],
+                immediate: op.operands[3],
                 num_params: op.operands[0] as usize,
                 first_param: op.operands[1] as usize,
             }),
@@ -618,13 +619,17 @@ impl HighLevelILInstruction {
                 dest_memory: op.operands[2],
                 src_memory: op.operands[3],
             }),
-            HLIL_EXCEPTION_SSA => Op::ExceptionSsa(ExceptionSsa {
-                discriminator: op.operands[4],
-                num_params: op.operands[0] as usize,
-                first_param: op.operands[1] as usize,
-                dest_memory: op.operands[2],
-                src_memory: op.operands[3],
-            }),
+            HLIL_EXCEPTION_SSA => {
+                let operands = unsafe { BNHighLevelILGetExceptionOperands(function.handle, expr_index.0) };
+                Op::ExceptionSsa(ExceptionSsa {
+                    discriminator: operands.discriminator,
+                    immediate: operands.immediate,
+                    num_params: op.operands[0] as usize,
+                    first_param: op.operands[1] as usize,
+                    dest_memory: op.operands[2],
+                    src_memory: op.operands[3],
+                })
+            }
             HLIL_TRAP => Op::Trap(Trap {
                 vector: op.operands[0],
             }),
@@ -1019,6 +1024,7 @@ impl HighLevelILInstruction {
             }),
             Exception(op) => Lifted::Exception(LiftedException {
                 discriminator: op.discriminator,
+                immediate: op.immediate,
                 params: self
                     .get_expr_list(0)
                     .iter()
@@ -1036,6 +1042,7 @@ impl HighLevelILInstruction {
             }),
             ExceptionSsa(op) => Lifted::ExceptionSsa(LiftedExceptionSsa {
                 discriminator: op.discriminator,
+                immediate: op.immediate,
                 params: self
                     .get_expr_list(0)
                     .iter()

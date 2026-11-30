@@ -59,7 +59,7 @@ struct ILInstructionOperandUsage
 		for (size_t i = 0; i < N; i++)
 		{
 			indices[i] = index;
-			index += Traits::GetOperandIndexAdvance(ops[i], i);
+			index += Traits::GetOperandIndexAdvance(ops[i], i, index);
 		}
 	}
 };

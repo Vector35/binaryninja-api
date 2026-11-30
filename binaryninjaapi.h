@@ -9812,6 +9812,7 @@ namespace BinaryNinja {
 	struct InstructionInfo : public BNInstructionInfo
 	{
 		InstructionInfo();
+		void AddExceptionBranch(uint64_t discriminator, uint64_t immediate);
 		void AddBranch(BNBranchType type, uint64_t target = 0, Architecture* arch = nullptr, uint8_t delaySlots = 0);
 	};
 
@@ -10534,11 +10535,11 @@ namespace BinaryNinja {
 		*/
 		void RegisterCallingConvention(CallingConvention* cc);
 		// Exception eligibility is opt-in and independent of ordinary function convention selection.
-		// Rules match (event & mask) == discriminator; multiple rules for a convention are ORed.
-		bool RegisterExceptionCallingConvention(CallingConvention* cc, uint64_t discriminator, uint64_t mask = UINT64_MAX);
-		bool UnregisterExceptionCallingConvention(CallingConvention* cc, uint64_t discriminator, uint64_t mask = UINT64_MAX);
-		bool IsExceptionCallingConventionEligible(CallingConvention* cc, uint64_t discriminator);
-		std::vector<Ref<CallingConvention>> GetEligibleExceptionCallingConventions(uint64_t discriminator);
+		// Rules match both masked operands. A zero immediate mask accepts all immediates.
+		bool RegisterExceptionCallingConvention(CallingConvention* cc, uint64_t discriminator, uint64_t mask = UINT64_MAX, uint64_t immediate = 0, uint64_t immediateMask = 0);
+		bool UnregisterExceptionCallingConvention(CallingConvention* cc, uint64_t discriminator, uint64_t mask = UINT64_MAX, uint64_t immediate = 0, uint64_t immediateMask = 0);
+		bool IsExceptionCallingConventionEligible(CallingConvention* cc, uint64_t discriminator, uint64_t immediate = 0);
+		std::vector<Ref<CallingConvention>> GetEligibleExceptionCallingConventions(uint64_t discriminator, uint64_t immediate = 0);
 
 		/*! List of registered calling conventions
 
@@ -13390,7 +13391,7 @@ namespace BinaryNinja {
 		Ref<Platform> GetPlatform() const;
 
 		/*! Resolve an architectural exception using this function's analysis settings. */
-		std::optional<BNExceptionModel> GetExceptionModel(uint64_t discriminator) const;
+		std::optional<BNExceptionModel> GetExceptionModel(uint64_t discriminator, uint64_t immediate = 0) const;
 		bool IsSystemCallAt(uint64_t address) const;
 		Ref<CallingConvention> GetSystemCallCallingConventionAt(uint64_t address) const;
 		Ref<CallingConvention> GetUserSystemCallCallingConvention(uint64_t address) const;
@@ -13400,6 +13401,7 @@ namespace BinaryNinja {
 		// Exception origins include events without a platform model. Calling-convention overrides
 		// are instruction-specific, persisted, undoable, and do not change continuation or namespace.
 		std::optional<uint64_t> GetExceptionDiscriminatorAt(uint64_t address) const;
+		std::optional<BNExceptionOperands> GetExceptionOperandsAt(uint64_t address) const;
 		Ref<CallingConvention> GetUserExceptionCallingConvention(uint64_t address) const;
 		Ref<CallingConvention> GetExceptionCallingConventionAt(uint64_t address) const;
 		bool SetUserExceptionCallingConvention(uint64_t address, CallingConvention* convention);
@@ -14572,6 +14574,7 @@ namespace BinaryNinja {
 		bool serviceLookup = true;
 		bool explicitlySelectedConvention = false;
 		bool forwardArguments = false;
+		uint64_t immediate = 0;
 
 		BNSystemCallContext ToAPI() const;
 		static SystemCallContext FromAPI(BNSystemCallContext& c);
@@ -15520,6 +15523,9 @@ namespace BinaryNinja {
 		ExprId ExceptionSSA(const std::vector<SSARegister>& output, const std::vector<ExprId>& params,
 		    const SSARegister& stack, size_t newMemoryVer, size_t prevMemoryVer,
 		    uint64_t discriminator, const ILSourceLocation& loc = ILSourceLocation());
+		ExprId ExceptionSSA(const std::vector<SSARegister>& output, const std::vector<ExprId>& params,
+		    const SSARegister& stack, size_t newMemoryVer, size_t prevMemoryVer,
+		    uint64_t discriminator, uint64_t immediate, const ILSourceLocation& loc = ILSourceLocation());
 
 		ExprId TailCallSSA(const std::vector<SSARegister>& output, ExprId dest, const std::vector<ExprId>& params,
 		    const SSARegister& stack, size_t newMemoryVer, size_t prevMemoryVer,
@@ -15724,6 +15730,7 @@ namespace BinaryNinja {
 			\return An exception expression.
 		*/
 		ExprId Exception(uint64_t discriminator, const ILSourceLocation& loc = ILSourceLocation());
+		ExprId Exception(uint64_t discriminator, uint64_t immediate, const ILSourceLocation& loc = ILSourceLocation());
 
 		/*! Returns a processor trap (interrupt) expression of the given integer \c value .
 
@@ -16072,6 +16079,7 @@ namespace BinaryNinja {
 
 		void UpdateInstructionOperand(size_t i, size_t operandIndex, ExprId value);
 		void ReplaceExpr(size_t expr, size_t newExpr);
+		bool SetExceptionOperands(size_t expr, uint64_t discriminator, uint64_t immediate);
 		void SetExprAttributes(size_t expr, uint32_t attributes);
 
 		void AddLabelForAddress(Architecture* arch, uint64_t addr);
@@ -16385,11 +16393,15 @@ namespace BinaryNinja {
 		    const ILSourceLocation& loc = ILSourceLocation());
 		ExprId Exception(const std::vector<ExprId>& output, const std::vector<ExprId>& params,
 		    uint64_t discriminator, const ILSourceLocation& loc = ILSourceLocation());
+		ExprId Exception(const std::vector<ExprId>& output, const std::vector<ExprId>& params,
+		    uint64_t discriminator, uint64_t immediate, const ILSourceLocation& loc = ILSourceLocation());
 
 		ExprId SyscallUntyped(const std::vector<ExprId>& output, const std::vector<ExprId>& params, ExprId stack,
 			const ILSourceLocation& loc = ILSourceLocation());
 		ExprId ExceptionUntyped(const std::vector<ExprId>& output, const std::vector<ExprId>& params, ExprId stack,
 			uint64_t discriminator, const ILSourceLocation& loc = ILSourceLocation());
+		ExprId ExceptionUntyped(const std::vector<ExprId>& output, const std::vector<ExprId>& params, ExprId stack,
+			uint64_t discriminator, uint64_t immediate, const ILSourceLocation& loc = ILSourceLocation());
 		ExprId TailCall(const std::vector<ExprId>& output, ExprId dest, const std::vector<ExprId>& params,
 		    const ILSourceLocation& loc = ILSourceLocation());
 		ExprId TailCallUntyped(const std::vector<ExprId>& output, ExprId dest, const std::vector<ExprId>& params,
@@ -16403,6 +16415,8 @@ namespace BinaryNinja {
 		    size_t newMemVersion, size_t prevMemVersion, const ILSourceLocation& loc = ILSourceLocation());
 		ExprId ExceptionSSA(const std::vector<ExprId>& output, const std::vector<ExprId>& params,
 		    size_t newMemVersion, size_t prevMemVersion, uint64_t discriminator, const ILSourceLocation& loc = ILSourceLocation());
+		ExprId ExceptionSSA(const std::vector<ExprId>& output, const std::vector<ExprId>& params,
+		    size_t newMemVersion, size_t prevMemVersion, uint64_t discriminator, uint64_t immediate, const ILSourceLocation& loc = ILSourceLocation());
 
 		ExprId SyscallUntypedSSA(const std::vector<ExprId>& output, const std::vector<ExprId>& params,
 			size_t newMemVersion, size_t prevMemVersion, ExprId stack,
@@ -16410,6 +16424,9 @@ namespace BinaryNinja {
 		ExprId ExceptionUntypedSSA(const std::vector<ExprId>& output, const std::vector<ExprId>& params,
 			size_t newMemVersion, size_t prevMemVersion, ExprId stack,
 			uint64_t discriminator, const ILSourceLocation& loc = ILSourceLocation());
+		ExprId ExceptionUntypedSSA(const std::vector<ExprId>& output, const std::vector<ExprId>& params,
+			size_t newMemVersion, size_t prevMemVersion, ExprId stack,
+			uint64_t discriminator, uint64_t immediate, const ILSourceLocation& loc = ILSourceLocation());
 		ExprId TailCallSSA(const std::vector<ExprId>& output, ExprId dest, const std::vector<ExprId>& params,
 		    size_t newMemVersion, size_t prevMemVersion, const ILSourceLocation& loc = ILSourceLocation());
 		ExprId TailCallUntypedSSA(const std::vector<ExprId>& output, ExprId dest,
@@ -16518,6 +16535,7 @@ namespace BinaryNinja {
 		void MarkInstructionForRemoval(size_t i);
 		void ReplaceInstruction(size_t i, ExprId expr);
 		void ReplaceExpr(size_t expr, size_t newExpr);
+		bool SetExceptionOperands(size_t expr, uint64_t discriminator, uint64_t immediate);
 		void SetExprAttributes(size_t expr, uint32_t attributes);
 
 		void Finalize();
@@ -16808,6 +16826,7 @@ namespace BinaryNinja {
 		ExprId Call(ExprId dest, const std::vector<ExprId>& params, const ILSourceLocation& loc = ILSourceLocation());
 		ExprId Syscall(const std::vector<ExprId>& params, const ILSourceLocation& loc = ILSourceLocation());
 		ExprId Exception(const std::vector<ExprId>& params, uint64_t discriminator, const ILSourceLocation& loc = ILSourceLocation());
+		ExprId Exception(const std::vector<ExprId>& params, uint64_t discriminator, uint64_t immediate, const ILSourceLocation& loc = ILSourceLocation());
 
 		ExprId TailCall(
 		    ExprId dest, const std::vector<ExprId>& params, const ILSourceLocation& loc = ILSourceLocation());
@@ -16817,6 +16836,8 @@ namespace BinaryNinja {
 		    const ILSourceLocation& loc = ILSourceLocation());
 		ExprId ExceptionSSA(const std::vector<ExprId>& params, size_t destMemVersion, size_t srcMemVersion,
 		    uint64_t discriminator, const ILSourceLocation& loc = ILSourceLocation());
+		ExprId ExceptionSSA(const std::vector<ExprId>& params, size_t destMemVersion, size_t srcMemVersion,
+		    uint64_t discriminator, uint64_t immediate, const ILSourceLocation& loc = ILSourceLocation());
 
 		ExprId CompareEqual(size_t size, ExprId left, ExprId right, const ILSourceLocation& loc = ILSourceLocation());
 		ExprId CompareNotEqual(
@@ -16923,6 +16944,7 @@ namespace BinaryNinja {
 
 		void UpdateInstructionOperand(size_t i, size_t operandIndex, ExprId value);
 		void ReplaceExpr(size_t expr, size_t newExpr);
+		bool SetExceptionOperands(size_t expr, uint64_t discriminator, uint64_t immediate);
 		void SetExprAttributes(size_t expr, uint32_t attributes);
 
 		void Finalize();
@@ -19762,10 +19784,12 @@ namespace BinaryNinja {
 		std::string name;
 		std::optional<uint64_t> valueMask;
 		uint8_t valueShift = 0;
+		bool showImmediate = false;
+		bool valueFromImmediate = false;
 
-		std::optional<uint64_t> GetValue(uint64_t discriminator) const
+		std::optional<uint64_t> GetValue(uint64_t discriminator, uint64_t immediate = 0) const
 		{
-			return valueMask ? std::optional<uint64_t>((discriminator & *valueMask) >> valueShift) : std::nullopt;
+			return valueMask ? std::optional<uint64_t>(((valueFromImmediate ? immediate : discriminator) & *valueMask) >> valueShift) : std::nullopt;
 		}
 	};
 
@@ -19774,6 +19798,8 @@ namespace BinaryNinja {
 		uint64_t discriminator;
 		uint64_t mask;
 		ExceptionDisplay display;
+		uint64_t immediate = 0;
+		uint64_t immediateMask = 0;
 	};
 
 	/*! An owned description of a platform syscall ABI. Namespace 0 is the legacy default. */
@@ -19927,18 +19953,18 @@ namespace BinaryNinja {
 
 		/*! Namespace 0 is always present, named "default", and backs the legacy syscall APIs. */
 		bool SetExceptionDisplay(const ExceptionDisplayRule& rule);
-		bool RemoveExceptionDisplay(uint64_t discriminator, uint64_t mask = UINT64_MAX);
+		bool RemoveExceptionDisplay(uint64_t discriminator, uint64_t mask = UINT64_MAX, uint64_t immediate = 0, uint64_t immediateMask = 0);
 		std::vector<ExceptionDisplayRule> GetExceptionDisplays() const;
-		std::optional<ExceptionDisplay> GetExceptionDisplay(uint64_t discriminator) const;
-		ExceptionDisplay GetExceptionDisplayOrDefault(uint64_t discriminator) const
+		std::optional<ExceptionDisplay> GetExceptionDisplay(uint64_t discriminator, uint64_t immediate = 0) const;
+		ExceptionDisplay GetExceptionDisplayOrDefault(uint64_t discriminator, uint64_t immediate = 0) const
 		{
-			return GetExceptionDisplay(discriminator).value_or(ExceptionDisplay{"exception", UINT64_MAX, 0});
+			return GetExceptionDisplay(discriminator, immediate).value_or(ExceptionDisplay{"exception", UINT64_MAX, 0, immediate != 0});
 		}
 
 		bool SetExceptionModel(const BNExceptionModelRule& rule);
-		bool RemoveExceptionModel(uint64_t discriminator, uint64_t mask = UINT64_MAX);
+		bool RemoveExceptionModel(uint64_t discriminator, uint64_t mask = UINT64_MAX, uint64_t immediate = 0, uint64_t immediateMask = 0);
 		std::vector<BNExceptionModelRule> GetExceptionModels() const;
-		std::optional<BNExceptionModel> GetExceptionModel(uint64_t discriminator) const;
+		std::optional<BNExceptionModel> GetExceptionModel(uint64_t discriminator, uint64_t immediate = 0) const;
 
 		std::vector<SystemCallNamespaceInfo> GetSystemCallNamespaces() const;
 		/*! Register before analysis. Rejects duplicate IDs/names, empty names, and mismatched architectures.

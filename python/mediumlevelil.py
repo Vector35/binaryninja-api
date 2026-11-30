@@ -446,16 +446,16 @@ class MediumLevelILInstruction(BaseILInstruction):
 	    MediumLevelILOperation.MLIL_FORCE_VER_SSA: [("dest", "var_ssa"), ("src", "var_ssa"), ("reason", "int")],
 
 	    MediumLevelILOperation.MLIL_EXCEPTION: [
-	        ("output", "expr_list"), ("params", "expr_list"), ("discriminator", "int")
+	        ("output", "expr_list"), ("params", "expr_list"), ("discriminator", "int"), ("immediate", "int")
 	    ],
 	    MediumLevelILOperation.MLIL_EXCEPTION_UNTYPED: [
-	        ("output", "expr_list"), ("params", "expr"), ("stack", "expr"), ("discriminator", "int")
+	        ("output", "expr_list"), ("params", "expr"), ("stack", "expr"), ("discriminator", "int"), ("immediate", "int")
 	    ],
 	    MediumLevelILOperation.MLIL_EXCEPTION_SSA: [
-	        ("output", "expr"), ("params", "expr_list"), ("src_memory", "int"), ("discriminator", "int")
+	        ("output", "expr"), ("params", "expr_list"), ("src_memory", "int"), ("discriminator", "int"), ("immediate", "int")
 	    ],
 	    MediumLevelILOperation.MLIL_EXCEPTION_UNTYPED_SSA: [
-	        ("output", "expr"), ("params", "expr"), ("stack", "expr"), ("discriminator", "int")
+	        ("output", "expr"), ("params", "expr"), ("stack", "expr"), ("discriminator", "int"), ("immediate", "int")
 	    ],
 	}
 
@@ -2272,7 +2272,11 @@ class MediumLevelILSyscall(MediumLevelILCallBase, Syscall):
 class MediumLevelILException(MediumLevelILInstruction):
 	@property
 	def discriminator(self) -> int:
-		return self.instr.operands[4]
+		return core.BNMediumLevelILGetExceptionOperands(self.function.handle, self.expr_index).discriminator
+
+	@property
+	def immediate(self) -> int:
+		return core.BNMediumLevelILGetExceptionOperands(self.function.handle, self.expr_index).immediate
 
 	@property
 	def output(self) -> List[variable.Variable]:
@@ -2295,6 +2299,7 @@ class MediumLevelILException(MediumLevelILInstruction):
 	def detailed_operands(self) -> List[Tuple[str, MediumLevelILOperandType, str]]:
 		return [
 			('discriminator', self.discriminator, 'int'),
+			('immediate', self.immediate, 'int'),
 			('output', self.output, 'List[Variable]'),
 			('params', self.params, 'List[MediumLevelILInstruction]'),
 		]
@@ -2642,7 +2647,11 @@ class MediumLevelILSyscallUntyped(MediumLevelILCallBase, Syscall):
 class MediumLevelILExceptionUntyped(MediumLevelILCallBase):
 	@property
 	def discriminator(self) -> int:
-		return self.instr.operands[4]
+		return core.BNMediumLevelILGetExceptionOperands(self.function.handle, self.expr_index).discriminator
+
+	@property
+	def immediate(self) -> int:
+		return core.BNMediumLevelILGetExceptionOperands(self.function.handle, self.expr_index).immediate
 
 	@property
 	def output(self) -> List[variable.Variable]:
@@ -2671,6 +2680,7 @@ class MediumLevelILExceptionUntyped(MediumLevelILCallBase):
 	def detailed_operands(self) -> List[Tuple[str, MediumLevelILOperandType, str]]:
 		return [
 			('discriminator', self.discriminator, 'int'),
+			('immediate', self.immediate, 'int'),
 			('output', self.output, 'List[Variable]'),
 			('params', self.params, 'List[MediumLevelILInstruction]'),
 			('stack', self.stack, 'MediumLevelILInstruction'),
@@ -2960,7 +2970,11 @@ class MediumLevelILSyscallSsa(MediumLevelILCallBase, Syscall, SSA):
 class MediumLevelILExceptionSsa(MediumLevelILCallBase, SSA):
 	@property
 	def discriminator(self) -> int:
-		return self.instr.operands[4]
+		return core.BNMediumLevelILGetExceptionOperands(self.function.handle, self.expr_index).discriminator
+
+	@property
+	def immediate(self) -> int:
+		return core.BNMediumLevelILGetExceptionOperands(self.function.handle, self.expr_index).immediate
 
 	@property
 	def output(self) -> List[SSAVariable]:
@@ -2992,6 +3006,7 @@ class MediumLevelILExceptionSsa(MediumLevelILCallBase, SSA):
 	def detailed_operands(self) -> List[Tuple[str, MediumLevelILOperandType, str]]:
 		return [
 			('discriminator', self.discriminator, 'int'),
+			('immediate', self.immediate, 'int'),
 			('output', self.output, 'List[SSAVariable]'),
 			('output_dest_memory', self.output_dest_memory, 'int'),
 			('params', self.params, 'List[MediumLevelILInstruction]'),
@@ -3062,6 +3077,10 @@ class MediumLevelILExceptionUntypedSsa(MediumLevelILCallBase, SSA):
 		return self.instr.operands[3]
 
 	@property
+	def immediate(self) -> int:
+		return self.instr.operands[4]
+
+	@property
 	def output(self) -> List[SSAVariable]:
 		inst = self._get_expr(0)
 		assert isinstance(
@@ -3107,6 +3126,7 @@ class MediumLevelILExceptionUntypedSsa(MediumLevelILCallBase, SSA):
 	def detailed_operands(self) -> List[Tuple[str, MediumLevelILOperandType, str]]:
 		return [
 			('discriminator', self.discriminator, 'int'),
+			('immediate', self.immediate, 'int'),
 			('output', self.output, 'List[SSAVariable]'),
 			('output_dest_memory', self.output_dest_memory, 'int'),
 			('params', self.params, 'List[SSAVariable]'),
@@ -6002,12 +6022,14 @@ class MediumLevelILFunction:
 
 	def exception(
 		self, discriminator: int, output: CallOutputList, params: List[ExpressionIndex],
-		loc: Optional['ILSourceLocation'] = None
+		loc: Optional['ILSourceLocation'] = None, *, immediate: int = 0
 	) -> ExpressionIndex:
 		"""Build an exception retaining its architectural discriminator and explicit operands."""
 		if not isinstance(discriminator, int) or not 0 <= discriminator <= 0xffffffffffffffff:
 			raise ValueError("Exception discriminator must be a uint64")
-		return self.expr(
+		if not isinstance(immediate, int) or not 0 <= immediate <= 0xffffffffffffffff:
+			raise ValueError("Exception immediate must be a uint64")
+		expr = self.expr(
 			MediumLevelILOperation.MLIL_EXCEPTION,
 			len(output),
 			self.add_operand_list(self._call_output_list(output)),
@@ -6017,6 +6039,9 @@ class MediumLevelILFunction:
 			size=0,
 			source_location=loc
 		)
+		if immediate:
+			core.BNMediumLevelILSetExceptionOperands(self.handle, expr, discriminator, immediate)
+		return expr
 
 	def system_call_untyped(
 		self, output: CallOutputList, params: List[ExpressionIndex],

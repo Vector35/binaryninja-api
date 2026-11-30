@@ -829,7 +829,7 @@ protected:
 			auto kind = instr.operation == ARMV7_SVC ? Armv7Exception::Svc
 				: instr.operation == ARMV7_HVC ? Armv7Exception::Hvc
 				: instr.operation == ARMV7_SMC ? Armv7Exception::Smc : Armv7Exception::Breakpoint;
-			result.AddBranch(ModeledExceptionBranch, Armv7Exception::Encode(kind, instr.operands[0].imm));
+			result.AddExceptionBranch(kind, instr.operands[0].imm);
 			if (!UNCONDITIONAL(instr.cond) && instr.operation != ARMV7_BKPT)
 				result.AddBranch(FalseBranch, addr + 4, this);
 			break;
@@ -4825,9 +4825,9 @@ static void RegisterArmArchitecture(const char* armName, const char* thumbName, 
 		Ref<CallingConvention> smccc = new ArmSmcccCallingConvention(arch);
 		arch->RegisterCallingConvention(smccc);
 		for (auto kind : {Armv7Exception::Hvc, Armv7Exception::Smc})
-			arch->RegisterExceptionCallingConvention(smccc, Armv7Exception::Encode(kind));
+			arch->RegisterExceptionCallingConvention(smccc, kind, UINT64_MAX, 0, UINT64_MAX);
 		arch->RegisterExceptionCallingConvention(arch->GetCallingConventionByName("linux-syscall"),
-			Armv7Exception::Encode(Armv7Exception::Svc), Armv7Exception::KindMask);
+			Armv7Exception::Svc);
 		Armv7Exception::RegisterDefaults(arch->GetStandalonePlatform());
 	}
 

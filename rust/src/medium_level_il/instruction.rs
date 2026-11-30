@@ -521,13 +521,17 @@ impl MediumLevelILInstruction {
                 num_params: op.operands[2] as usize,
                 first_param: op.operands[3] as usize,
             }),
-            MLIL_EXCEPTION => Op::Exception(Exception {
-                discriminator: op.operands[4],
-                num_outputs: op.operands[0] as usize,
-                first_output: op.operands[1] as usize,
-                num_params: op.operands[2] as usize,
-                first_param: op.operands[3] as usize,
-            }),
+            MLIL_EXCEPTION => {
+                let operands = unsafe { BNMediumLevelILGetExceptionOperands(function.handle, expr_index.0) };
+                Op::Exception(Exception {
+                    discriminator: operands.discriminator,
+                    immediate: operands.immediate,
+                    num_outputs: op.operands[0] as usize,
+                    first_output: op.operands[1] as usize,
+                    num_params: op.operands[2] as usize,
+                    first_param: op.operands[3] as usize,
+                })
+            }
             MLIL_INTRINSIC => Op::Intrinsic(Intrinsic {
                 num_outputs: op.operands[0] as usize,
                 first_output: op.operands[1] as usize,
@@ -588,13 +592,17 @@ impl MediumLevelILInstruction {
                 first_param: op.operands[2] as usize,
                 src_memory: op.operands[3],
             }),
-            MLIL_EXCEPTION_SSA => Op::ExceptionSsa(ExceptionSsa {
-                discriminator: op.operands[4],
-                output: MediumLevelExpressionIndex::from(op.operands[0]),
-                num_params: op.operands[1] as usize,
-                first_param: op.operands[2] as usize,
-                src_memory: op.operands[3],
-            }),
+            MLIL_EXCEPTION_SSA => {
+                let operands = unsafe { BNMediumLevelILGetExceptionOperands(function.handle, expr_index.0) };
+                Op::ExceptionSsa(ExceptionSsa {
+                    discriminator: operands.discriminator,
+                    immediate: operands.immediate,
+                    output: MediumLevelExpressionIndex::from(op.operands[0]),
+                    num_params: op.operands[1] as usize,
+                    first_param: op.operands[2] as usize,
+                    src_memory: op.operands[3],
+                })
+            }
             MLIL_SYSCALL_UNTYPED_SSA => Op::SyscallUntypedSsa(SyscallUntypedSsa {
                 output: MediumLevelExpressionIndex::from(op.operands[0]),
                 params: MediumLevelExpressionIndex::from(op.operands[1]),
@@ -602,6 +610,7 @@ impl MediumLevelILInstruction {
             }),
             MLIL_EXCEPTION_UNTYPED_SSA => Op::ExceptionUntypedSsa(ExceptionUntypedSsa {
                 discriminator: op.operands[3],
+                immediate: op.operands[4],
                 output: MediumLevelExpressionIndex::from(op.operands[0]),
                 params: MediumLevelExpressionIndex::from(op.operands[1]),
                 stack: MediumLevelExpressionIndex::from(op.operands[2]),
@@ -626,13 +635,17 @@ impl MediumLevelILInstruction {
                 params: MediumLevelExpressionIndex::from(op.operands[2]),
                 stack: MediumLevelExpressionIndex::from(op.operands[3]),
             }),
-            MLIL_EXCEPTION_UNTYPED => Op::ExceptionUntyped(ExceptionUntyped {
-                discriminator: op.operands[4],
-                num_outputs: op.operands[0] as usize,
-                first_output: op.operands[1] as usize,
-                params: MediumLevelExpressionIndex::from(op.operands[2]),
-                stack: MediumLevelExpressionIndex::from(op.operands[3]),
-            }),
+            MLIL_EXCEPTION_UNTYPED => {
+                let operands = unsafe { BNMediumLevelILGetExceptionOperands(function.handle, expr_index.0) };
+                Op::ExceptionUntyped(ExceptionUntyped {
+                    discriminator: operands.discriminator,
+                    immediate: operands.immediate,
+                    num_outputs: op.operands[0] as usize,
+                    first_output: op.operands[1] as usize,
+                    params: MediumLevelExpressionIndex::from(op.operands[2]),
+                    stack: MediumLevelExpressionIndex::from(op.operands[3]),
+                })
+            }
             MLIL_NEG => Op::Neg(UnaryOp {
                 src: MediumLevelExpressionIndex::from(op.operands[0] as usize),
             }),
@@ -1103,6 +1116,7 @@ impl MediumLevelILInstruction {
             }),
             Exception(op) => Lifted::Exception(LiftedExceptionCall {
                 discriminator: op.discriminator,
+                immediate: op.immediate,
                 output: self
                     .get_expr_list(0)
                     .iter()
@@ -1179,6 +1193,7 @@ impl MediumLevelILInstruction {
                     .expect("Valid output expression index");
                 Lifted::ExceptionSsa(LiftedExceptionSsa {
                     discriminator: op.discriminator,
+                    immediate: op.immediate,
                     output: get_call_output_ssa(&output_instr)
                         .iter()
                         .map(|expr| expr.lift())
@@ -1224,6 +1239,7 @@ impl MediumLevelILInstruction {
                     .expect("Valid params expression index");
                 Lifted::ExceptionUntypedSsa(LiftedExceptionUntypedSsa {
                     discriminator: op.discriminator,
+                    immediate: op.immediate,
                     output: get_call_output_ssa(&output_instr)
                         .iter()
                         .map(|expr| expr.lift())
@@ -1264,6 +1280,7 @@ impl MediumLevelILInstruction {
                     .expect("Valid params expression index");
                 Lifted::ExceptionUntyped(LiftedExceptionUntyped {
                     discriminator: op.discriminator,
+                    immediate: op.immediate,
                     output: self
                         .get_expr_list(0)
                         .iter()

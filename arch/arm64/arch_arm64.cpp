@@ -512,7 +512,7 @@ class Arm64Architecture : public Architecture
 			auto kind = mnemonic == EXARMO_AARCH64_SVC ? Arm64Exception::Svc
 				: mnemonic == EXARMO_AARCH64_HVC ? Arm64Exception::Hvc
 				: mnemonic == EXARMO_AARCH64_SMC ? Arm64Exception::Smc : Arm64Exception::Breakpoint;
-			result.AddBranch(ModeledExceptionBranch, Arm64Exception::Encode(kind, OperandImmediate(operands[0])));
+			result.AddExceptionBranch(kind, OperandImmediate(operands[0]));
 			return;
 		}
 
@@ -3999,25 +3999,22 @@ extern "C"
 			Ref<CallingConvention> smccc = new Arm64SmcccCallingConvention(arm64, wide);
 			arm64->RegisterCallingConvention(smccc);
 			for (auto kind : {Arm64Exception::Hvc, Arm64Exception::Smc})
-				arm64->RegisterExceptionCallingConvention(smccc, Arm64Exception::Encode(kind));
+				arm64->RegisterExceptionCallingConvention(smccc, kind, UINT64_MAX, 0, UINT64_MAX);
 		}
-		arm64->RegisterExceptionCallingConvention(conv, Arm64Exception::Encode(Arm64Exception::Svc),
-			Arm64Exception::KindMask);
+		arm64->RegisterExceptionCallingConvention(conv, Arm64Exception::Svc);
 		Arm64Exception::RegisterDefaults(arm64->GetStandalonePlatform());
 
 		Ref<CallingConvention> samsungUh = new SamsungUhCallingConvention(arm64);
 		arm64->RegisterCallingConvention(samsungUh);
-		arm64->RegisterExceptionCallingConvention(samsungUh, Arm64Exception::Encode(Arm64Exception::Hvc));
+		arm64->RegisterExceptionCallingConvention(samsungUh, Arm64Exception::Hvc, UINT64_MAX, 0, UINT64_MAX);
 
 		conv = new WindowsArm64SystemCallConvention(arm64);
 		arm64->RegisterCallingConvention(conv);
-		arm64->RegisterExceptionCallingConvention(conv, Arm64Exception::Encode(Arm64Exception::Svc),
-			Arm64Exception::KindMask);
+		arm64->RegisterExceptionCallingConvention(conv, Arm64Exception::Svc);
 
 		conv = new AppleArm64SystemCallConvention(arm64);
 		arm64->RegisterCallingConvention(conv);
-		arm64->RegisterExceptionCallingConvention(conv, Arm64Exception::Encode(Arm64Exception::Svc),
-			Arm64Exception::KindMask);
+		arm64->RegisterExceptionCallingConvention(conv, Arm64Exception::Svc);
 
 		conv = new AppleArm64CallingConvention(arm64);
 		arm64->RegisterCallingConvention(conv);

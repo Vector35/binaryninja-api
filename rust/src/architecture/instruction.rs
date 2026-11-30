@@ -54,9 +54,10 @@ impl From<BNInstructionInfo> for InstructionInfo {
                     BNBranchType::SystemCall => BranchKind::SystemCall,
                     BNBranchType::IndirectBranch => BranchKind::Indirect,
                     BNBranchType::ExceptionBranch => BranchKind::Exception,
-                    BNBranchType::ModeledExceptionBranch => {
-                        BranchKind::ModeledException(branch_target)
-                    }
+                    BNBranchType::ModeledExceptionBranch => BranchKind::ModeledException {
+                        discriminator: branch_target,
+                        immediate: value.branchImmediate[i],
+                    },
                     BNBranchType::UnresolvedBranch => BranchKind::Unresolved,
                     BNBranchType::UserDefinedBranch => BranchKind::UserDefined,
                 },
@@ -98,6 +99,10 @@ impl From<InstructionInfo> for BNInstructionInfo {
                 branch_info_1.target().unwrap_or_default(),
                 branch_info_2.target().unwrap_or_default(),
             ],
+            branchImmediate: value.branches.map(|branch| match branch.map(|b| b.kind) {
+                Some(BranchKind::ModeledException { immediate, .. }) => immediate,
+                _ => 0,
+            }),
             branchArch: [
                 branch_info_0
                     .arch

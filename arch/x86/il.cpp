@@ -4725,7 +4725,7 @@ bool GetLowLevelILForInstruction(Architecture* arch, const uint64_t addr, LowLev
 		break;
 
 	case XED_ICLASS_HLT:
-		il.AddInstruction(il.Exception(X86Exception::Hlt));
+		il.AddInstruction(il.Exception(X86Exception::Hlt, 0));
 		break;
 
 	case XED_ICLASS_SYSEXIT:

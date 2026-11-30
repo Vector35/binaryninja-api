@@ -5,25 +5,20 @@
 namespace Armv7Exception
 {
 	enum Kind : uint32_t { Svc = 1, Hvc = 2, Smc = 3, Breakpoint = 4 };
-	constexpr uint64_t KindMask = 0xffffffff00000000ULL;
-	constexpr uint64_t Encode(Kind kind, uint32_t immediate = 0)
-	{
-		return (uint64_t(kind) << 32) | immediate;
-	}
 
 	inline void RegisterDefaults(BinaryNinja::Platform* platform)
 	{
 		for (auto [kind, name] : {std::pair{Svc, "svc"}, {Hvc, "hvc"}, {Smc, "smc"}, {Breakpoint, "bkpt"}})
-			platform->SetExceptionDisplay({Encode(kind), KindMask, {name, 0xffffffffULL, 0}});
-		platform->SetExceptionModel({Encode(Svc), KindMask,
+			platform->SetExceptionDisplay({kind, UINT64_MAX, {.name = name, .valueMask = UINT64_MAX, .valueFromImmediate = true}});
+		platform->SetExceptionModel({Svc, UINT64_MAX,
 			{TrapExceptionModel, 0, ContinueAfterException}});
-		platform->SetExceptionModel({Encode(Hvc), KindMask,
+		platform->SetExceptionModel({Hvc, UINT64_MAX,
 			{TrapExceptionModel, 0, ContinueAfterException}});
-		platform->SetExceptionModel({Encode(Smc), KindMask,
+		platform->SetExceptionModel({Smc, UINT64_MAX,
 			{TrapExceptionModel, 0, ContinueAfterException}});
 		// Even immediate zero does not establish an ABI. Platforms must explicitly
 		// select SMCCC (or a different convention) when the execution environment is known.
-		platform->SetExceptionModel({Encode(Breakpoint), KindMask,
+		platform->SetExceptionModel({Breakpoint, UINT64_MAX,
 			{BreakpointExceptionModel, 0, TerminateAfterException}});
 	}
 }

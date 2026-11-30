@@ -31,13 +31,7 @@ using namespace BinaryNinja;
 using namespace std;
 
 
-InstructionInfo::InstructionInfo()
-{
-	length = 0;
-	archTransitionByTargetAddr = false;
-	branchCount = 0;
-	delaySlots = 0;
-}
+InstructionInfo::InstructionInfo() : BNInstructionInfo{} {}
 
 
 void InstructionInfo::AddBranch(BNBranchType type, uint64_t target, Architecture* arch, uint8_t delaySlot)
@@ -46,8 +40,18 @@ void InstructionInfo::AddBranch(BNBranchType type, uint64_t target, Architecture
 		return;
 	delaySlots = delaySlot;
 	branchType[branchCount] = type;
+	branchImmediate[branchCount] = 0;
 	branchTarget[branchCount] = target;
 	branchArch[branchCount++] = arch ? arch->GetObject() : nullptr;
+}
+
+
+void InstructionInfo::AddExceptionBranch(uint64_t discriminator, uint64_t immediate)
+{
+	if (branchCount >= BN_MAX_INSTRUCTION_BRANCHES)
+		return;
+	AddBranch(ModeledExceptionBranch, discriminator);
+	branchImmediate[branchCount - 1] = immediate;
 }
 
 
@@ -3362,25 +3366,25 @@ bool FunctionViewType::operator<(const FunctionViewType& other) const
 	return name < other.name;
 }
 
-bool Architecture::RegisterExceptionCallingConvention(CallingConvention* cc, uint64_t discriminator, uint64_t mask)
+bool Architecture::RegisterExceptionCallingConvention(CallingConvention* cc, uint64_t discriminator, uint64_t mask, uint64_t immediate, uint64_t immediateMask)
 {
-	return BNRegisterExceptionCallingConvention(m_object, cc ? cc->GetObject() : nullptr, discriminator, mask);
+	return BNRegisterExceptionCallingConvention(m_object, cc ? cc->GetObject() : nullptr, discriminator, mask, immediate, immediateMask);
 }
 
-bool Architecture::UnregisterExceptionCallingConvention(CallingConvention* cc, uint64_t discriminator, uint64_t mask)
+bool Architecture::UnregisterExceptionCallingConvention(CallingConvention* cc, uint64_t discriminator, uint64_t mask, uint64_t immediate, uint64_t immediateMask)
 {
-	return BNUnregisterExceptionCallingConvention(m_object, cc ? cc->GetObject() : nullptr, discriminator, mask);
+	return BNUnregisterExceptionCallingConvention(m_object, cc ? cc->GetObject() : nullptr, discriminator, mask, immediate, immediateMask);
 }
 
-bool Architecture::IsExceptionCallingConventionEligible(CallingConvention* cc, uint64_t discriminator)
+bool Architecture::IsExceptionCallingConventionEligible(CallingConvention* cc, uint64_t discriminator, uint64_t immediate)
 {
-	return BNIsExceptionCallingConventionEligible(m_object, cc ? cc->GetObject() : nullptr, discriminator);
+	return BNIsExceptionCallingConventionEligible(m_object, cc ? cc->GetObject() : nullptr, discriminator, immediate);
 }
 
-vector<Ref<CallingConvention>> Architecture::GetEligibleExceptionCallingConventions(uint64_t discriminator)
+vector<Ref<CallingConvention>> Architecture::GetEligibleExceptionCallingConventions(uint64_t discriminator, uint64_t immediate)
 {
 	size_t count;
-	auto list = BNGetEligibleExceptionCallingConventions(m_object, discriminator, &count);
+	auto list = BNGetEligibleExceptionCallingConventions(m_object, discriminator, immediate, &count);
 	vector<Ref<CallingConvention>> result;
 	result.reserve(count);
 	for (size_t i = 0; i < count; i++)

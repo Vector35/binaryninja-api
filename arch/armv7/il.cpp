@@ -2423,7 +2423,7 @@ bool GetLowLevelILForArmInstruction(Architecture* arch, uint64_t addr, LowLevelI
 			break;
 		}
         case ARMV7_BKPT:
-            il.AddInstruction(il.Exception(Armv7Exception::Encode(Armv7Exception::Breakpoint, op1.imm)));
+            il.AddInstruction(il.Exception(Armv7Exception::Breakpoint, op1.imm));
             break;
 		case ARMV7_CLREX:
 			ConditionExecute(il, instr.cond, il.Intrinsic({}, ARMV7_INTRIN_CLREX, {}));
@@ -4436,13 +4436,13 @@ bool GetLowLevelILForArmInstruction(Architecture* arch, uint64_t addr, LowLevelI
 							ReadILOperand(il, op3, addr), flagOperation[instr.setsFlags])));
 			break;
 		case ARMV7_HVC:
-			ConditionExecute(il, instr.cond, il.Exception(Armv7Exception::Encode(Armv7Exception::Hvc, op1.imm)));
+			ConditionExecute(il, instr.cond, il.Exception(Armv7Exception::Hvc, op1.imm));
 			break;
 		case ARMV7_SMC:
-			ConditionExecute(il, instr.cond, il.Exception(Armv7Exception::Encode(Armv7Exception::Smc, op1.imm)));
+			ConditionExecute(il, instr.cond, il.Exception(Armv7Exception::Smc, op1.imm));
 			break;
 		case ARMV7_SVC:
-			ConditionExecute(il, instr.cond, il.Exception(Armv7Exception::Encode(Armv7Exception::Svc, op1.imm)));
+			ConditionExecute(il, instr.cond, il.Exception(Armv7Exception::Svc, op1.imm));
 			break;
 		case ARMV7_SWP:
 			if (op1.reg == op2.reg)

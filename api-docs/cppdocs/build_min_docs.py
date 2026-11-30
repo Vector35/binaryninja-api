@@ -414,22 +414,6 @@ def remove_navtreedata_references():
 	print(f'Removed navtreedata.js references from {count} HTML files')
 
 
-def remove_missing_jquery_references():
-	if os.path.exists("html/jquery.js"):
-		return
-
-	for html_file in sorted(glob.glob("html/**/*.html", recursive=True)):
-		with open(html_file, 'r') as f:
-			content = f.read()
-		content = re.sub(
-			r'<script type="text/javascript" src="(?:\.\./)*jquery\.js"></script>\s*\n',
-			'',
-			content
-		)
-		with open(html_file, 'w') as f:
-			f.write(content)
-
-
 def main():
 	parser = argparse.ArgumentParser(prog=sys.argv[0])
 	parser.add_argument("--docset", action="store_true", default=False, help="Generate Dash docset")
@@ -444,7 +428,6 @@ def main():
 	elif not args.docset:
 		print("html/navtree.js missing after doxygen build, cannot minify output", file=sys.stderr)
 		sys.exit(1)
-	remove_missing_jquery_references()
 	for file in deletion_queue:
 		file = "./" + file
 		os.remove(file)

@@ -6273,21 +6273,19 @@ namespace BinaryNinja {
 
 
 		/*! GetOriginalBase queries for the original image base in the BinaryView, unaffected by any rebasing operations
-		    \deprecated This API has been deprecated in favor of GetOriginalImageBase in 4.1.5902
 
 		    \return the original image base of the BinaryView
 		*/
-		BN_DEPRECATED("Use GetOriginalImageBase", "GetOriginalImageBase")
+		BN_DEPRECATED("Deprecated in 4.1.5902; use GetOriginalImageBase", "GetOriginalImageBase")
 		uint64_t GetOriginalBase() const;
 
 		/*! SetOriginalBase sets the original image base in the BinaryView, unaffected by any rebasing operations.
 		 * This is only intended to be used by Binary View implementations to provide this value. Regular users should
 		 * NOT change this value.
-		    \deprecated This API has been deprecated in favor of SetOriginalImageBase in 4.1.5902
 
 		    \param base the original image base of the binary view
 		*/
-		BN_DEPRECATED("Use SetOriginalImageBase", "SetOriginalImageBase")
+		BN_DEPRECATED("Deprecated in 4.1.5902; use SetOriginalImageBase", "SetOriginalImageBase")
 		void SetOriginalBase(uint64_t base);
 
 		/*! GetStart queries for the first valid virtual address in the BinaryView
@@ -7147,8 +7145,6 @@ namespace BinaryNinja {
 			When performing bulk symbol modifications, surrounding the modifications with
 			\c BeginBulkModifySymbols and \c EndBulkModifySymbols will defer some work until
 			the end of the operation, improving performance.
-
-			\deprecated Prefer \c BulkSymbolModification for bulk symbol modifications.
 		*/
 		BN_DEPRECATED("Prefer BulkSymbolModification for bulk symbol modifications")
 		void BeginBulkModifySymbols();
@@ -7158,8 +7154,6 @@ namespace BinaryNinja {
 			When performing bulk symbol modifications, surrounding the modifications with
 			\c BeginBulkModifySymbols and \c EndBulkModifySymbols will defer some work until
 			the end of the operation, improving performance.
-
-			\deprecated Prefer \c BulkSymbolModification for bulk symbol modifications.
 		*/
 		BN_DEPRECATED("Prefer BulkSymbolModification for bulk symbol modifications")
 		void EndBulkModifySymbols();
@@ -8218,11 +8212,10 @@ namespace BinaryNinja {
 		std::vector<std::string> GetUniqueSectionNames(const std::vector<std::string>& names);
 
 		/*! Get the list of allocated ranges
-		   \deprecated This API has been deprecated in favor of GetMappedAddressRanges in 4.1.5902
 
 			\return The list of allocated ranges
 		*/
-		BN_DEPRECATED("Use GetMappedAddressRanges", "GetMappedAddressRanges")
+		BN_DEPRECATED("Deprecated in 4.1.5902; use GetMappedAddressRanges", "GetMappedAddressRanges")
 		std::vector<BNAddressRange> GetAllocatedRanges();
 
 		/*! Get the list of ranges mapped into the address space
@@ -10494,16 +10487,10 @@ namespace BinaryNinja {
 
 		// These three binary view type constant APIs are deprecated and should no longer be used. Their implementations
 		// have been removed, and they now have no effects.
-		/*! \deprecated This API has been deprecated. The implementation has been removed, and this function no longer has any effect
-		*/
 		BN_DEPRECATED("This function no longer has any effect")
 		bool IsBinaryViewTypeConstantDefined(const std::string& type, const std::string& name);
-		/*! \deprecated This API has been deprecated. The implementation has been removed, and this function no longer has any effect
-		*/
 		BN_DEPRECATED("This function no longer has any effect")
 		uint64_t GetBinaryViewTypeConstant(const std::string& type, const std::string& name, uint64_t defaultValue = 0);
-		/*! \deprecated This API has been deprecated. The implementation has been removed, and this function no longer has any effect
-		*/
 		BN_DEPRECATED("This function no longer has any effect")
 		void SetBinaryViewTypeConstant(const std::string& type, const std::string& name, uint64_t value);
 
@@ -12609,8 +12596,6 @@ namespace BinaryNinja {
 		/*! Get an instance of a workflow by name. If it is already registered,
 			this will return the registered Workflow. If not, a new Workflow will
 			be created and returned.
-
-			\deprecated Use \c Get or \c GetOrCreate instead.
 
 			\note If a new workflow is returned it will have no activities. Attempting
 			to register new activities on it via \c Insert and \c InsertAfter will fail.
@@ -21421,12 +21406,8 @@ namespace BinaryNinja {
 			std::vector<std::pair<Type*, size_t>>& context, const std::string& language = std::string());
 
 		/*! Render lines for data using the registered data renderers.
-
-		    \deprecated Use \c DataRendererContainer::RenderLinesForData instead. This instance method does not use
-		    any state from the receiving \c DataRenderer; constructing a transient instance just to call it leaks
-		    the underlying core object.
 		*/
-		BN_DEPRECATED("Use DataRendererContainer::RenderLinesForData", "DataRendererContainer::RenderLinesForData")
+		BN_DEPRECATED("Use DataRendererContainer::RenderLinesForData; calling this on a transient DataRenderer leaks the underlying core object", "DataRendererContainer::RenderLinesForData")
 		std::vector<DisassemblyTextLine> RenderLinesForData(BinaryView* data, uint64_t addr, Type* type,
 		    const std::vector<InstructionTextToken>& prefix, size_t width,
 		    std::vector<std::pair<Type*, size_t>>& context, const std::string& language = std::string());
@@ -22902,9 +22883,6 @@ namespace BinaryNinja {
 			std::vector<TypeParserError>& errors
 		);
 
-		/*!
-			\deprecated Use \c ParseTypeString with the extra \c importDependencies param
-		 */
 		BN_DEPRECATED("Use ParseTypeString overload with the extra importDependencies param")
 		bool ParseTypeString(
 			const std::string& source,
@@ -22936,9 +22914,6 @@ namespace BinaryNinja {
 			std::vector<TypeParserError>& errors
 		);
 
-		/*!
-			\deprecated Use \c ParseTypesFromSource with the extra \c importDependencies param
-		 */
 		BN_DEPRECATED("Use ParseTypesFromSource overload with the extra importDependencies param")
 		bool ParseTypesFromSource(
 			const std::string& text,

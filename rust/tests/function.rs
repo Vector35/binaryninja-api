@@ -124,3 +124,27 @@ fn add_function() {
     let platform = Platform::by_name("x86").expect("Failed to get platform");
     assert!(view.add_user_function_with_platform(0, &platform).is_some());
 }
+
+#[test]
+fn function_metrics_match_core_apis() {
+    let _session = Session::new().expect("Failed to initialize session");
+    let out_dir = env!("OUT_DIR").parse::<PathBuf>().unwrap();
+    let view = binaryninja::load(out_dir.join("atox.obj")).expect("Failed to create view");
+
+    for func in view.functions().iter() {
+        let blocks = func.basic_blocks();
+        assert_eq!(func.basic_block_count(), blocks.len() as u64);
+        assert_eq!(
+            func.total_bytes(),
+            blocks.iter().map(|block| block.raw_length()).sum::<u64>()
+        );
+        assert!(func.instruction_count() >= func.basic_block_count());
+
+        if let Ok(mlil) = func.medium_level_il() {
+            assert_eq!(
+                func.mlil_instruction_count(),
+                Some(mlil.instruction_count() as u64)
+            );
+        }
+    }
+}

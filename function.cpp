@@ -3301,6 +3301,69 @@ uint64_t Function::GetLowestAddress()
 	return BNGetFunctionLowestAddress(m_object);
 }
 
+std::optional<uint64_t> Function::ILInstructionCount(uint64_t raw)
+{
+	if (raw == kILInstructionCountUnknown)
+		return std::nullopt;
+	return raw;
+}
+
+
+uint64_t Function::GetTotalBytes()
+{
+	return BNGetFunctionTotalBytes(m_object);
+}
+
+uint64_t Function::GetBasicBlockCount()
+{
+	return BNGetFunctionBasicBlockCount(m_object);
+}
+
+uint64_t Function::GetInstructionCount()
+{
+	return BNGetFunctionInstructionCount(m_object);
+}
+
+std::optional<uint64_t> Function::GetLowLevelILInstructionCount()
+{
+	return ILInstructionCount(BNGetFunctionLowLevelILInstructionCount(m_object));
+}
+
+std::optional<uint64_t> Function::GetMediumLevelILInstructionCount()
+{
+	return ILInstructionCount(BNGetFunctionMediumLevelILInstructionCount(m_object));
+}
+
+std::optional<uint64_t> Function::GetHighLevelILInstructionCount()
+{
+	return ILInstructionCount(BNGetFunctionHighLevelILInstructionCount(m_object));
+}
+
+uint64_t Function::GetCallerCount()
+{
+	return BNGetFunctionCallerCount(m_object);
+}
+
+uint64_t Function::GetCalleeCount()
+{
+	return BNGetFunctionCalleeCount(m_object);
+}
+
+uint64_t Function::GetCodeReferenceCount()
+{
+	return BNGetFunctionCodeReferenceCount(m_object);
+}
+
+uint64_t Function::GetDataAccessCount()
+{
+	return BNGetFunctionDataAccessCount(m_object);
+}
+
+uint64_t Function::GetRecursiveReferenceCount()
+{
+	return BNGetFunctionRecursiveReferenceCount(m_object);
+}
+
 
 std::vector<BNAddressRange> Function::GetAddressRanges()
 {

@@ -47,7 +47,7 @@ use binaryninja::low_level_il::{
 };
 use riscv_dis::{
     FloatReg, FloatRegType, Instr, IntRegType, Op, RegFile, Register as RiscVRegister,
-    RiscVDisassembler, RiscVWCHDisassembler, RoundMode,
+    RiscVDisassembler, RiscVWCHDisassembler, RiscVXTheadDisassembler, RoundMode,
 };
 
 enum RegType {
@@ -90,6 +90,7 @@ enum Intrinsic {
     OrCombine,
     Rev8,
     WchMcpy,
+    ThTstnbz,
 }
 
 #[derive(Copy, Clone)]
@@ -353,6 +354,7 @@ impl<D: RiscVDisassembler> RiscVIntrinsic<D> {
             Some((29, _, _, _)) => Some(Intrinsic::OrCombine.into()),
             Some((30, _, _, _)) => Some(Intrinsic::Rev8.into()),
             Some((31, _, _, _)) => Some(Intrinsic::WchMcpy.into()),
+            Some((32, _, _, _)) => Some(Intrinsic::ThTstnbz.into()),
             _ => None,
         }
     }
@@ -493,6 +495,7 @@ impl<D: RiscVDisassembler> architecture::Intrinsic for RiscVIntrinsic<D> {
             Intrinsic::OrCombine => "_orc_b".into(),
             Intrinsic::Rev8 => "_rev8".into(),
             Intrinsic::WchMcpy => "_wch_mcpy".into(),
+            Intrinsic::ThTstnbz => "_th_tstnbz".into(),
         }
     }
 
@@ -540,6 +543,7 @@ impl<D: RiscVDisassembler> architecture::Intrinsic for RiscVIntrinsic<D> {
             Intrinsic::OrCombine => Self::id_from_parts(29, None, None, None),
             Intrinsic::Rev8 => Self::id_from_parts(30, None, None, None),
             Intrinsic::WchMcpy => Self::id_from_parts(31, None, None, None),
+            Intrinsic::ThTstnbz => Self::id_from_parts(32, None, None, None),
         }
     }
 
@@ -612,7 +616,8 @@ impl<D: RiscVDisassembler> architecture::Intrinsic for RiscVIntrinsic<D> {
             | Intrinsic::Ctz
             | Intrinsic::Popcount
             | Intrinsic::OrCombine
-            | Intrinsic::Rev8 => {
+            | Intrinsic::Rev8
+            | Intrinsic::ThTstnbz => {
                 vec![NameAndType::new(
                     "input",
                     Conf::new(
@@ -694,7 +699,8 @@ impl<D: RiscVDisassembler> architecture::Intrinsic for RiscVIntrinsic<D> {
             | Intrinsic::Ctz
             | Intrinsic::Popcount
             | Intrinsic::OrCombine
-            | Intrinsic::Rev8 => {
+            | Intrinsic::Rev8
+            | Intrinsic::ThTstnbz => {
                 vec![Conf::new(
                     Type::int(<D::RegFile as RegFile>::Int::width(), false),
                     MIN_CONFIDENCE,
@@ -1166,6 +1172,15 @@ impl<D: RiscVDisassembler> Architecture for RiscVArch<D> {
                     res.push(InstructionTextToken::new(")", Brace { hash: None }));
                     res.push(InstructionTextToken::new("", EndMemoryOperand));
                 }
+                Operand::MR(b) => {
+                    let reg = self::Register::from(b);
+
+                    res.push(InstructionTextToken::new("", BeginMemoryOperand));
+                    res.push(InstructionTextToken::new("(", Brace { hash: None }));
+                    res.push(InstructionTextToken::new(reg.name(), Register));
+                    res.push(InstructionTextToken::new(")", Brace { hash: None }));
+                    res.push(InstructionTextToken::new("", EndMemoryOperand));
+                }
                 Operand::RM(r) => {
                     res.push(InstructionTextToken::new(r.name(), Register));
                 }
@@ -1228,6 +1243,65 @@ impl<D: RiscVDisassembler> Architecture for RiscVArch<D> {
                 let rs1 = Register::from($r.rs1());
                 let rs2 = Register::from($r.rs2());
                 simple_op!($r, $f(rs1, rs2))
+            }};
+        }
+
+        // Load `$size` bytes from `$addr`, extended to the register width.
+        macro_rules! th_load {
+            ($size:expr, $zx:expr, $addr:expr) => {{
+                let size = $size;
+                let load = il.load(size, $addr).build();
+                match (size < max_width, $zx) {
+                    (false, _) => load,
+                    (true, true) => il.zx(max_width, load).build(),
+                    (true, false) => il.sx(max_width, load).build(),
+                }
+            }};
+        }
+
+        // Write an integer register; for x0 keep the expression for its side effects.
+        macro_rules! th_set_int_reg {
+            ($rd:expr, $val:ident) => {{
+                let rd = Register::from($rd);
+                match rd.id.0 {
+                    0 => $val.append(),
+                    _ => il.set_reg(max_width, rd, $val).append(),
+                }
+            }};
+        }
+
+        // Base register update for the XTheadMemIdx increment forms.
+        macro_rules! th_writeback {
+            ($rs1:expr, $offset:expr) => {{
+                let rs1 = Register::from($rs1);
+                if rs1.id.0 != 0 {
+                    il.set_reg(max_width, rs1, il.add(max_width, rs1, $offset))
+                        .append();
+                }
+            }};
+        }
+
+        // Address for the register-indexed forms: rs1 + (rs2 << imm2), where the
+        // `ur` forms zero-extend rs2[31:0] first.
+        macro_rules! th_index_addr {
+            ($m:ident) => {{
+                let rs1 = Register::from($m.rs1());
+                let rs2 = Register::from($m.rs2());
+                let index = if $m.uw() && max_width > 4 {
+                    il.zx(
+                        max_width,
+                        LiftableLowLevelILWithSize::lift_with_size(il, rs2, 4),
+                    )
+                    .build()
+                } else {
+                    LiftableLowLevelIL::lift(il, rs2)
+                };
+                let index = if $m.imm2() != 0 {
+                    il.lsl(max_width, index, $m.imm2() as u64).build()
+                } else {
+                    index
+                };
+                il.add(max_width, rs1, index).build()
             }};
         }
 
@@ -2228,6 +2302,244 @@ impl<D: RiscVDisassembler> Architecture for RiscVArch<D> {
                 .append();
             }
 
+            // XTheadMemIdx / XTheadMemPair / XTheadFMemIdx
+            //
+            // The memory access always uses the original register values and
+            // any base register write-back happens afterwards, so aliasing
+            // between the data and base registers in the store forms is
+            // handled. The decoder rejects the reserved load encodings where
+            // a destination aliases the base register.
+            Op::ThLoadUpdate(m) => {
+                let rs1 = Register::from(m.rs1());
+                let addr = if m.pre_inc() {
+                    il.add(max_width, rs1, m.offset()).build()
+                } else {
+                    LiftableLowLevelIL::lift(il, rs1)
+                };
+
+                let val = th_load!(m.width(), m.zx(), addr);
+                th_set_int_reg!(m.rd(), val);
+                th_writeback!(m.rs1(), m.offset());
+            }
+            Op::ThStoreUpdate(m) => {
+                let rs1 = Register::from(m.rs1());
+                let addr = if m.pre_inc() {
+                    il.add(max_width, rs1, m.offset()).build()
+                } else {
+                    LiftableLowLevelIL::lift(il, rs1)
+                };
+
+                il.store(m.width(), addr, Register::from(m.rd())).append();
+                th_writeback!(m.rs1(), m.offset());
+            }
+            Op::ThLoadIndexed(m) => {
+                let addr = th_index_addr!(m);
+                let val = th_load!(m.width(), m.zx(), addr);
+                th_set_int_reg!(m.rd(), val);
+            }
+            Op::ThStoreIndexed(m) => {
+                let addr = th_index_addr!(m);
+                il.store(m.width(), addr, Register::from(m.rd())).append();
+            }
+            Op::ThLoadPair(m) => {
+                let rs1 = Register::from(m.rs1());
+                let size = m.width();
+
+                for (i, rd) in [m.rd1(), m.rd2()].into_iter().enumerate() {
+                    let addr = il.add(max_width, rs1, m.offset() + (i * size) as i32);
+                    let val = th_load!(size, m.zx(), addr);
+                    th_set_int_reg!(rd, val);
+                }
+            }
+            Op::ThStorePair(m) => {
+                let rs1 = Register::from(m.rs1());
+                let size = m.width();
+
+                for (i, rs) in [m.rd1(), m.rd2()].into_iter().enumerate() {
+                    let addr = il.add(max_width, rs1, m.offset() + (i * size) as i32);
+                    il.store(size, addr, Register::from(rs)).append();
+                }
+            }
+            Op::ThLoadFpIndexed(m) => {
+                let addr = th_index_addr!(m);
+                let fr = Register::from(m.fr());
+
+                il.set_reg(m.width(), fr, il.load(m.width(), addr)).append();
+            }
+            Op::ThStoreFpIndexed(m) => {
+                let addr = th_index_addr!(m);
+                let fr = Register::from(m.fr());
+
+                il.store(m.width(), addr, il.reg(m.width(), fr)).append();
+            }
+
+            // XTheadBa
+            Op::ThAddsl(x, r) => simple_r!(r, |rs1, rs2| {
+                if x == 0 {
+                    il.add(max_width, rs1, rs2)
+                } else {
+                    il.add(max_width, rs1, il.lsl(max_width, rs2, x))
+                }
+            }),
+
+            // XTheadBb
+            Op::ThSrri(i) => simple_i!(i, |rs1, imm| il.ror(max_width, rs1, imm)),
+            Op::ThSrriw(i) => simple_i!(i, |rs1, imm| il.sx(max_width, il.ror(4, rs1, imm))),
+            Op::ThExt(e) | Op::ThExtu(e) => {
+                if e.rd().id() == 0 {
+                    il.nop().append();
+                } else {
+                    let signed = matches!(op, Op::ThExt(..));
+                    let bits = max_width as u32 * 8;
+                    let (msb, lsb, width) = (e.msb(), e.lsb(), e.width());
+                    let rd = Register::from(e.rd());
+                    let rs1 = Register::from(e.rs1());
+
+                    let val = if width == bits {
+                        // whole register
+                        LiftableLowLevelIL::lift(il, rs1)
+                    } else if lsb == 0 && matches!(width, 8 | 16 | 32) {
+                        // sext.b/sext.h/sext.w, zext.b/zext.h/zext.w
+                        let part = LiftableLowLevelILWithSize::lift_with_size(
+                            il,
+                            rs1,
+                            (width / 8) as usize,
+                        );
+                        if signed {
+                            il.sx(max_width, part).build()
+                        } else {
+                            il.zx(max_width, part).build()
+                        }
+                    } else if msb == bits - 1 {
+                        // top bits: a single right shift
+                        if signed {
+                            il.asr(max_width, rs1, lsb as u64).build()
+                        } else {
+                            il.lsr(max_width, rs1, lsb as u64).build()
+                        }
+                    } else if !signed {
+                        let shifted = if lsb == 0 {
+                            LiftableLowLevelIL::lift(il, rs1)
+                        } else {
+                            il.lsr(max_width, rs1, lsb as u64).build()
+                        };
+                        il.and(max_width, shifted, (1u64 << width) - 1).build()
+                    } else {
+                        // move the field to the top, then arithmetic shift down
+                        let up = bits - 1 - msb;
+                        let top = il.lsl(max_width, rs1, up as u64);
+                        il.asr(max_width, top, (up + lsb) as u64).build()
+                    };
+
+                    il.set_reg(max_width, rd, val).append();
+                }
+            }
+            Op::ThFf0(i) => simple_op!(i, {
+                let rs1 = Register::from(i.rs1());
+                il.clz(max_width, il.not(max_width, rs1))
+            }),
+            Op::ThFf1(i) => simple_op!(i, il.clz(max_width, Register::from(i.rs1()))),
+            Op::ThRev(i) => simple_op!(i, il.bswap(max_width, Register::from(i.rs1()))),
+            Op::ThRevw(i) => simple_op!(i, {
+                let rs1 = Register::from(i.rs1());
+                il.sx(max_width, il.bswap(4, rs1))
+            }),
+            Op::ThTstnbz(i) => {
+                let rd = Register::from(i.rd());
+                let rs1 = LiftableLowLevelIL::lift(il, Register::from(i.rs1()));
+
+                if i.rd().id() == 0 {
+                    il.nop().append();
+                } else {
+                    il.intrinsic([rd], RiscVIntrinsic::<D>::from(Intrinsic::ThTstnbz), [rs1])
+                        .append();
+                }
+            }
+
+            // XTheadBs
+            Op::ThTst(i) => simple_i!(i, |rs1, shamt| {
+                il.and(max_width, il.lsr(max_width, rs1, shamt), 1)
+            }),
+
+            // XTheadMac: rd is both accumulator and destination.
+            Op::ThMula(r) | Op::ThMuls(r) => {
+                if r.rd().id() == 0 {
+                    il.nop().append();
+                } else {
+                    let rd = Register::from(r.rd());
+                    let rs1 = Register::from(r.rs1());
+                    let rs2 = Register::from(r.rs2());
+                    let prod = il.mul(max_width, rs1, rs2);
+                    let val = match op {
+                        Op::ThMula(..) => il.add(max_width, rd, prod),
+                        _ => il.sub(max_width, rd, prod),
+                    };
+                    il.set_reg(max_width, rd, val).append();
+                }
+            }
+            Op::ThMulaw(r) | Op::ThMulsw(r) | Op::ThMulah(r) | Op::ThMulsh(r) => {
+                if r.rd().id() == 0 {
+                    il.nop().append();
+                } else {
+                    let rd = Register::from(r.rd());
+                    let rs1 = Register::from(r.rs1());
+                    let rs2 = Register::from(r.rs2());
+
+                    // 32-bit product; the h forms multiply sign-extended low halves
+                    let prod = match op {
+                        Op::ThMulah(..) | Op::ThMulsh(..) => {
+                            let a = LiftableLowLevelILWithSize::lift_with_size(il, rs1, 2);
+                            let b = LiftableLowLevelILWithSize::lift_with_size(il, rs2, 2);
+                            il.mul(4, il.sx(4, a), il.sx(4, b))
+                        }
+                        _ => il.mul(4, rs1, rs2),
+                    };
+                    let val = match op {
+                        Op::ThMulaw(..) | Op::ThMulah(..) => il.add(4, rd, prod),
+                        _ => il.sub(4, rd, prod),
+                    };
+
+                    if max_width > 4 {
+                        il.set_reg(max_width, rd, il.sx(max_width, val)).append();
+                    } else {
+                        il.set_reg(max_width, rd, val).append();
+                    }
+                }
+            }
+
+            // XTheadCondMov: if (rs2 ==/!= 0) rd = rs1
+            Op::ThMveqz(r) | Op::ThMvnez(r) => {
+                if r.rd().id() == 0 {
+                    il.nop().append();
+                } else {
+                    let rd = Register::from(r.rd());
+                    let rs1 = Register::from(r.rs1());
+                    let rs2 = Register::from(r.rs2());
+                    let cond = match op {
+                        Op::ThMveqz(..) => il.cmp_e(max_width, rs2, 0u64),
+                        _ => il.cmp_ne(max_width, rs2, 0u64),
+                    };
+
+                    let ft = addr.wrapping_add(inst_len);
+                    let mut new_false = false;
+                    let mut t = LowLevelILLabel::new();
+                    let mut f = il.label_for_address(ft).unwrap_or_else(|| {
+                        new_false = true;
+                        LowLevelILLabel::new()
+                    });
+
+                    il.if_expr(cond, &mut t, &mut f).append();
+                    il.mark_label(&mut t);
+                    il.set_reg(max_width, rd, rs1).append();
+
+                    if new_false {
+                        il.mark_label(&mut f);
+                    } else {
+                        il.goto(&mut f).append();
+                    }
+                }
+            }
+
             _ => il.unimplemented().append(),
         };
 
@@ -2300,6 +2612,10 @@ impl<D: RiscVDisassembler> Architecture for RiscVArch<D> {
             Intrinsic::Csrrs,
             Intrinsic::Csrrc,
         ]);
+
+        if <D::XTheadExtension as riscv_dis::VendorExtension>::supported() {
+            res.push(Intrinsic::ThTstnbz);
+        }
 
         if <D::RegFile as RegFile>::Float::present() {
             let mut float_sizes = vec![4];
@@ -3369,6 +3685,14 @@ pub extern "C" fn CorePluginInit() -> bool {
             custom_handle,
             _dis: PhantomData,
         });
+    let arch64_xthead =
+        architecture::register_architecture("rv64gc_xthead", |custom_handle, core_arch| {
+            RiscVArch::<RiscVXTheadDisassembler> {
+                handle: core_arch,
+                custom_handle,
+                _dis: PhantomData,
+            }
+        });
 
     arch32.register_relocation_handler("ELF", |custom_handle, core_handler| {
         RiscVELFRelocationHandler::<RiscVIMACDisassembler<Rv32GRegs>> {
@@ -3391,10 +3715,18 @@ pub extern "C" fn CorePluginInit() -> bool {
             _dis: PhantomData,
         }
     });
+    arch64_xthead.register_relocation_handler("ELF", |custom_handle, core_handler| {
+        RiscVELFRelocationHandler::<RiscVXTheadDisassembler> {
+            handle: core_handler,
+            custom_handle,
+            _dis: PhantomData,
+        }
+    });
 
     arch32.register_function_recognizer(RiscVELFPLTRecognizer);
     arch_wch.register_function_recognizer(RiscVELFPLTRecognizer);
     arch64.register_function_recognizer(RiscVELFPLTRecognizer);
+    arch64_xthead.register_function_recognizer(RiscVELFPLTRecognizer);
 
     let cc32 = register_calling_convention(arch32, "default", |core| {
         RiscVCC::<RiscVIMACDisassembler<Rv32GRegs>>::new(core)
@@ -3408,6 +3740,10 @@ pub extern "C" fn CorePluginInit() -> bool {
         RiscVCC::<RiscVIMACDisassembler<Rv64GRegs>>::new(core)
     });
     arch64.set_default_calling_convention(&cc64);
+    let cc64_xthead = register_calling_convention(arch64_xthead, "default", |core| {
+        RiscVCC::<RiscVXTheadDisassembler>::new(core)
+    });
+    arch64_xthead.set_default_calling_convention(&cc64_xthead);
 
     if let Some(bvt) = BinaryViewType::by_name("ELF") {
         bvt.register_arch(
@@ -3424,6 +3760,7 @@ pub extern "C" fn CorePluginInit() -> bool {
 
     let plat32 = arch32.standalone_platform().unwrap();
     let plat64 = arch64.standalone_platform().unwrap();
+    let plat64_xthead = arch64_xthead.standalone_platform().unwrap();
 
     let syscall_cc32 = ConventionBuilder::new(arch32)
         .caller_saved_registers(&[
@@ -3448,8 +3785,21 @@ pub extern "C" fn CorePluginInit() -> bool {
         .implicitly_defined_registers(&["gp", "tp"])
         .register("syscall");
 
+    let syscall_cc64_xthead = ConventionBuilder::new(arch64_xthead)
+        .caller_saved_registers(&[
+            "ra", "t0", "t1", "t2", "t3", "t4", "t5", "t6", "a0", "a1", "a2", "a3", "a4", "a5",
+            "a6", "a7",
+        ])
+        .int_arg_registers(&["a7", "a0", "a1", "a2", "a3", "a4", "a5", "a6"])
+        .return_int_reg("a0")
+        .return_hi_int_reg("a1")
+        .global_pointer_reg("gp")
+        .implicitly_defined_registers(&["gp", "tp"])
+        .register("syscall");
+
     plat32.set_syscall_convention(&syscall_cc32);
     plat64.set_syscall_convention(&syscall_cc64);
+    plat64_xthead.set_syscall_convention(&syscall_cc64_xthead);
 
     // FreeBSD uses t0 for the syscall number and, on return, the error
     // indicator. Arguments occupy a0-a7 and a0/a1 hold the return values.

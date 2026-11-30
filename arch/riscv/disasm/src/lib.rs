@@ -236,6 +236,49 @@ pub enum Op<D: RiscVDisassembler> {
 
     // WCH
     WchMcpy(RTypeIntInst<D>), // does not use R-format, but uses three registers
+
+    // XTheadMemIdx (T-Head vendor extension, custom-0)
+    ThLoadUpdate(ThMemUpdateInst<D>),   // th.l{b,h,w,d}[u]{ia,ib}
+    ThStoreUpdate(ThMemUpdateInst<D>),  // th.s{b,h,w,d}{ia,ib}
+    ThLoadIndexed(ThMemIndexInst<D>),   // th.l[u]r{b,h,w,d}[u]
+    ThStoreIndexed(ThMemIndexInst<D>),  // th.s[u]r{b,h,w,d}
+
+    // XTheadMemPair
+    ThLoadPair(ThMemPairInst<D>),  // th.lwd, th.lwud, th.ldd
+    ThStorePair(ThMemPairInst<D>), // th.swd, th.sdd
+
+    // XTheadFMemIdx
+    ThLoadFpIndexed(ThFpMemIndexInst<D>),  // th.fl[u]r{w,d}
+    ThStoreFpIndexed(ThFpMemIndexInst<D>), // th.fs[u]r{w,d}
+
+    // XTheadBa
+    ThAddsl(u8, RTypeIntInst<D>), // rd = rs1 + (rs2 << imm2)
+
+    // XTheadBb
+    ThSrri(ITypeIntInst<D>),  // rotate right by immediate
+    ThSrriw(ITypeIntInst<D>), // 32-bit rotate right, sign extended (RV64)
+    ThExt(ThExtInst<D>),      // rd = sext(rs1[msb:lsb])
+    ThExtu(ThExtInst<D>),     // rd = zext(rs1[msb:lsb])
+    ThFf0(ITypeIntInst<D>),   // count leading ones
+    ThFf1(ITypeIntInst<D>),   // count leading zeros
+    ThRev(ITypeIntInst<D>),   // byte swap
+    ThRevw(ITypeIntInst<D>),  // 32-bit byte swap, sign extended (RV64)
+    ThTstnbz(ITypeIntInst<D>), // per byte: 0xff if the byte is zero, else 0
+
+    // XTheadBs
+    ThTst(ITypeIntInst<D>), // rd = (rs1 >> shamt) & 1
+
+    // XTheadMac (rd is also a source)
+    ThMula(RTypeIntInst<D>),  // rd += rs1 * rs2
+    ThMuls(RTypeIntInst<D>),  // rd -= rs1 * rs2
+    ThMulaw(RTypeIntInst<D>), // 32-bit rd += rs1 * rs2, sign extended (RV64)
+    ThMulsw(RTypeIntInst<D>), // 32-bit rd -= rs1 * rs2, sign extended (RV64)
+    ThMulah(RTypeIntInst<D>), // 32-bit rd += sext16(rs1) * sext16(rs2), sign extended
+    ThMulsh(RTypeIntInst<D>), // 32-bit rd -= sext16(rs1) * sext16(rs2), sign extended
+
+    // XTheadCondMov (rd is also a source)
+    ThMveqz(RTypeIntInst<D>), // if rs2 == 0 { rd = rs1 }
+    ThMvnez(RTypeIntInst<D>), // if rs2 != 0 { rd = rs1 }
 }
 
 pub trait Register {
@@ -395,6 +438,7 @@ pub enum Operand<D: RiscVDisassembler> {
     F(FloatReg<D>),
     I(i32),
     M(i32, IntReg<D>), // reg + displacement
+    MR(IntReg<D>),     // reg, no displacement: "(reg)"
     RM(RoundMode),
 }
 
@@ -414,6 +458,7 @@ impl<D: RiscVDisassembler> fmt::Display for Operand<D> {
                     write!(f, "{:x}(x{})", i, r.id())
                 }
             }
+            Operand::MR(r) => write!(f, "(x{})", r.id()),
             Operand::RM(r) => write!(f, "{}", r.name()),
         }
     }
@@ -1331,6 +1376,415 @@ impl<D: RiscVDisassembler> FpMemInst<D> {
     }
 }
 
+/// Width encoded in bits 28:27 of the XTheadMemIdx funct5 field (b/h/w/d).
+#[inline(always)]
+fn th_mem_width(funct5: u32) -> u8 {
+    1u8 << ((funct5 >> 2) & 0b11)
+}
+
+/// XTheadMemIdx load/store with base register update:
+/// `th.l{b,h,w,d}[u]{ia,ib} rd, (rs1), imm5, imm2` and
+/// `th.s{b,h,w,d}{ia,ib} rd, (rs1), imm5, imm2`.
+///
+/// `rd` is the destination for loads and the data register for stores.
+/// `rs1` is incremented by `sext(imm5) << imm2`, either after (`ia`) or
+/// before (`ib`) the address is used.
+#[derive(Copy, Clone, Debug)]
+pub struct ThMemUpdateInst<D: RiscVDisassembler> {
+    width: u8,
+    zx: bool,
+    pre_inc: bool,
+    rd: IntReg<D>,
+    rs1: IntReg<D>,
+    imm5: i8,
+    imm2: u8,
+}
+
+impl<D: RiscVDisassembler> ThMemUpdateInst<D> {
+    fn from_instr32(inst: Instr32, is_load: bool) -> DisResult<Self> {
+        let funct5 = inst.extract_bits(27, 5);
+        let width = th_mem_width(funct5);
+        let zx = funct5 & 0b10000 != 0;
+        let rd = IntReg::new(inst.rd());
+        let rs1 = IntReg::new(inst.rs1());
+
+        if (zx && !is_load)
+            || width as usize + zx as usize > <D::RegFile as RegFile>::Int::width()
+        {
+            return Err(Error::InvalidSubop);
+        } else if !rd.valid() || !rs1.valid() {
+            return Err(Error::BadRegister);
+        }
+
+        // Load encodings with rd == rs1 are reserved.
+        if is_load && rd.id() == rs1.id() {
+            return Err(Error::InvalidSubop);
+        }
+
+        Ok(Self {
+            width,
+            zx,
+            pre_inc: funct5 & 0b10 == 0,
+            rd,
+            rs1,
+            imm5: ((inst.0 << 7) as i32 >> 27) as i8,
+            imm2: inst.extract_bits(25, 2) as u8,
+        })
+    }
+
+    #[inline(always)]
+    pub fn width(&self) -> usize {
+        self.width as usize
+    }
+
+    #[inline(always)]
+    pub fn zx(&self) -> bool {
+        self.zx
+    }
+
+    /// True for the `ib` (increment before) forms, false for `ia`.
+    #[inline(always)]
+    pub fn pre_inc(&self) -> bool {
+        self.pre_inc
+    }
+
+    #[inline(always)]
+    pub fn rd(&self) -> IntReg<D> {
+        self.rd
+    }
+
+    #[inline(always)]
+    pub fn rs1(&self) -> IntReg<D> {
+        self.rs1
+    }
+
+    #[inline(always)]
+    pub fn imm5(&self) -> i32 {
+        self.imm5 as i32
+    }
+
+    #[inline(always)]
+    pub fn imm2(&self) -> u32 {
+        self.imm2 as u32
+    }
+
+    /// The amount added to `rs1`: `sext(imm5) << imm2`.
+    #[inline(always)]
+    pub fn offset(&self) -> i32 {
+        (self.imm5 as i32) << self.imm2
+    }
+}
+
+/// XTheadMemIdx register-indexed load/store:
+/// `th.l[u]r{b,h,w,d}[u] rd, rs1, rs2, imm2` and
+/// `th.s[u]r{b,h,w,d} rd, rs1, rs2, imm2`.
+///
+/// The address is `rs1 + (rs2 << imm2)`; the `ur` forms zero-extend the low
+/// 32 bits of `rs2` first.
+#[derive(Copy, Clone, Debug)]
+pub struct ThMemIndexInst<D: RiscVDisassembler> {
+    width: u8,
+    zx: bool,
+    uw: bool,
+    rd: IntReg<D>,
+    rs1: IntReg<D>,
+    rs2: IntReg<D>,
+    imm2: u8,
+}
+
+impl<D: RiscVDisassembler> ThMemIndexInst<D> {
+    fn from_instr32(inst: Instr32, is_load: bool) -> DisResult<Self> {
+        let funct5 = inst.extract_bits(27, 5);
+        let width = th_mem_width(funct5);
+        let zx = funct5 & 0b10000 != 0;
+        let rd = IntReg::new(inst.rd());
+        let rs1 = IntReg::new(inst.rs1());
+        let rs2 = IntReg::new(inst.rs2());
+
+        if (zx && !is_load)
+            || width as usize + zx as usize > <D::RegFile as RegFile>::Int::width()
+        {
+            return Err(Error::InvalidSubop);
+        } else if !rd.valid() || !rs1.valid() || !rs2.valid() {
+            return Err(Error::BadRegister);
+        }
+
+        Ok(Self {
+            width,
+            zx,
+            uw: funct5 & 0b10 != 0,
+            rd,
+            rs1,
+            rs2,
+            imm2: inst.extract_bits(25, 2) as u8,
+        })
+    }
+
+    #[inline(always)]
+    pub fn width(&self) -> usize {
+        self.width as usize
+    }
+
+    #[inline(always)]
+    pub fn zx(&self) -> bool {
+        self.zx
+    }
+
+    /// True for the `ur` forms, which zero-extend the low 32 bits of `rs2`.
+    #[inline(always)]
+    pub fn uw(&self) -> bool {
+        self.uw
+    }
+
+    #[inline(always)]
+    pub fn rd(&self) -> IntReg<D> {
+        self.rd
+    }
+
+    #[inline(always)]
+    pub fn rs1(&self) -> IntReg<D> {
+        self.rs1
+    }
+
+    #[inline(always)]
+    pub fn rs2(&self) -> IntReg<D> {
+        self.rs2
+    }
+
+    #[inline(always)]
+    pub fn imm2(&self) -> u32 {
+        self.imm2 as u32
+    }
+}
+
+/// XTheadMemPair two-register load/store:
+/// `th.lwd/th.lwud/th.ldd rd1, rd2, (rs1), imm2, {3,4}` and
+/// `th.swd/th.sdd rd1, rd2, (rs1), imm2, {3,4}`.
+///
+/// The address is `rs1 + (imm2 << 3)` for word pairs and `rs1 + (imm2 << 4)`
+/// for doubleword pairs. `rd1` accesses the lower address.
+#[derive(Copy, Clone, Debug)]
+pub struct ThMemPairInst<D: RiscVDisassembler> {
+    width: u8,
+    zx: bool,
+    rd1: IntReg<D>,
+    rd2: IntReg<D>,
+    rs1: IntReg<D>,
+    imm2: u8,
+}
+
+impl<D: RiscVDisassembler> ThMemPairInst<D> {
+    fn from_instr32(inst: Instr32, is_load: bool) -> DisResult<Self> {
+        let (width, zx) = match (inst.extract_bits(27, 2), is_load) {
+            (0b00, _) => (4u8, false),
+            (0b10, true) => (4u8, true),
+            (0b11, _) => (8u8, false),
+            _ => return Err(Error::InvalidSubop),
+        };
+        let rd1 = IntReg::new(inst.rd());
+        let rd2 = IntReg::new(inst.rs2());
+        let rs1 = IntReg::new(inst.rs1());
+
+        if width as usize > <D::RegFile as RegFile>::Int::width() {
+            return Err(Error::InvalidSubop);
+        } else if !rd1.valid() || !rd2.valid() || !rs1.valid() {
+            return Err(Error::BadRegister);
+        }
+
+        // Load encodings where any of rd1, rd2 and rs1 are equal are reserved.
+        if is_load && (rd1.id() == rd2.id() || rd1.id() == rs1.id() || rd2.id() == rs1.id()) {
+            return Err(Error::InvalidSubop);
+        }
+
+        Ok(Self {
+            width,
+            zx,
+            rd1,
+            rd2,
+            rs1,
+            imm2: inst.extract_bits(25, 2) as u8,
+        })
+    }
+
+    #[inline(always)]
+    pub fn width(&self) -> usize {
+        self.width as usize
+    }
+
+    #[inline(always)]
+    pub fn zx(&self) -> bool {
+        self.zx
+    }
+
+    #[inline(always)]
+    pub fn rd1(&self) -> IntReg<D> {
+        self.rd1
+    }
+
+    #[inline(always)]
+    pub fn rd2(&self) -> IntReg<D> {
+        self.rd2
+    }
+
+    #[inline(always)]
+    pub fn rs1(&self) -> IntReg<D> {
+        self.rs1
+    }
+
+    #[inline(always)]
+    pub fn imm2(&self) -> u32 {
+        self.imm2 as u32
+    }
+
+    /// The fixed shift applied to `imm2`: 3 for word pairs, 4 for doubleword pairs.
+    #[inline(always)]
+    pub fn shift(&self) -> u32 {
+        if self.width == 8 {
+            4
+        } else {
+            3
+        }
+    }
+
+    #[inline(always)]
+    pub fn offset(&self) -> i32 {
+        (self.imm2 as i32) << self.shift()
+    }
+}
+
+/// XTheadBb bitfield extract: `th.ext rd, rs1, msb, lsb` and
+/// `th.extu rd, rs1, msb, lsb`, giving `rd = sext/zext(rs1[msb:lsb])`.
+#[derive(Copy, Clone, Debug)]
+pub struct ThExtInst<D: RiscVDisassembler> {
+    rd: IntReg<D>,
+    rs1: IntReg<D>,
+    msb: u8,
+    lsb: u8,
+}
+
+impl<D: RiscVDisassembler> ThExtInst<D> {
+    fn from_instr32(inst: Instr32) -> DisResult<Self> {
+        let msb = inst.extract_bits(26, 6);
+        let lsb = inst.extract_bits(20, 6);
+        let rd = IntReg::new(inst.rd());
+        let rs1 = IntReg::new(inst.rs1());
+
+        // msb < lsb has no defined result; never seen in compiled code.
+        if msb < lsb || msb as usize >= <D::RegFile as RegFile>::Int::width() * 8 {
+            return Err(Error::InvalidSubop);
+        } else if !rd.valid() || !rs1.valid() {
+            return Err(Error::BadRegister);
+        }
+
+        Ok(Self {
+            rd,
+            rs1,
+            msb: msb as u8,
+            lsb: lsb as u8,
+        })
+    }
+
+    #[inline(always)]
+    pub fn rd(&self) -> IntReg<D> {
+        self.rd
+    }
+
+    #[inline(always)]
+    pub fn rs1(&self) -> IntReg<D> {
+        self.rs1
+    }
+
+    #[inline(always)]
+    pub fn msb(&self) -> u32 {
+        self.msb as u32
+    }
+
+    #[inline(always)]
+    pub fn lsb(&self) -> u32 {
+        self.lsb as u32
+    }
+
+    /// Number of bits extracted.
+    #[inline(always)]
+    pub fn width(&self) -> u32 {
+        (self.msb - self.lsb) as u32 + 1
+    }
+}
+
+/// XTheadFMemIdx register-indexed FP load/store:
+/// `th.fl[u]r{w,d} rd, rs1, rs2, imm2` and `th.fs[u]r{w,d} rd, rs1, rs2, imm2`.
+///
+/// Addressing is the same as `ThMemIndexInst`; `rd` is a float register.
+#[derive(Copy, Clone, Debug)]
+pub struct ThFpMemIndexInst<D: RiscVDisassembler> {
+    width: u8,
+    uw: bool,
+    fr: FloatReg<D>,
+    rs1: IntReg<D>,
+    rs2: IntReg<D>,
+    imm2: u8,
+}
+
+impl<D: RiscVDisassembler> ThFpMemIndexInst<D> {
+    fn from_instr32(inst: Instr32) -> DisResult<Self> {
+        let (width, uw) = match inst.extract_bits(27, 5) {
+            0b01000 => (4u8, false),
+            0b01010 => (4u8, true),
+            0b01100 => (8u8, false),
+            0b01110 => (8u8, true),
+            _ => return Err(Error::InvalidSubop),
+        };
+        let fr = FloatReg::new(inst.rd());
+        let rs1 = IntReg::new(inst.rs1());
+        let rs2 = IntReg::new(inst.rs2());
+
+        if width as usize > <D::RegFile as RegFile>::Float::width() {
+            return Err(Error::InvalidSubop);
+        } else if !fr.valid() || !rs1.valid() || !rs2.valid() {
+            return Err(Error::BadRegister);
+        }
+
+        Ok(Self {
+            width,
+            uw,
+            fr,
+            rs1,
+            rs2,
+            imm2: inst.extract_bits(25, 2) as u8,
+        })
+    }
+
+    #[inline(always)]
+    pub fn width(&self) -> usize {
+        self.width as usize
+    }
+
+    #[inline(always)]
+    pub fn uw(&self) -> bool {
+        self.uw
+    }
+
+    #[inline(always)]
+    pub fn fr(&self) -> FloatReg<D> {
+        self.fr
+    }
+
+    #[inline(always)]
+    pub fn rs1(&self) -> IntReg<D> {
+        self.rs1
+    }
+
+    #[inline(always)]
+    pub fn rs2(&self) -> IntReg<D> {
+        self.rs2
+    }
+
+    #[inline(always)]
+    pub fn imm2(&self) -> u32 {
+        self.imm2 as u32
+    }
+}
+
 #[derive(Copy, Clone, Debug)]
 pub struct FpMAddInst<D: RiscVDisassembler> {
     width: u8,
@@ -2107,6 +2561,68 @@ impl<D: RiscVDisassembler> Instr<D> {
                     ops.push(Operand::R(f.rd()));
                     ops.push(Operand::F(f.rs1()));
                 }
+                Op::ThLoadUpdate(ref m) | Op::ThStoreUpdate(ref m) => {
+                    ops.push(Operand::R(m.rd()));
+                    ops.push(Operand::MR(m.rs1()));
+                    ops.push(Operand::I(m.imm5()));
+                    ops.push(Operand::I(m.imm2() as i32));
+                }
+                Op::ThLoadIndexed(ref m) | Op::ThStoreIndexed(ref m) => {
+                    ops.push(Operand::R(m.rd()));
+                    ops.push(Operand::R(m.rs1()));
+                    ops.push(Operand::R(m.rs2()));
+                    ops.push(Operand::I(m.imm2() as i32));
+                }
+                Op::ThLoadPair(ref m) | Op::ThStorePair(ref m) => {
+                    ops.push(Operand::R(m.rd1()));
+                    ops.push(Operand::R(m.rd2()));
+                    ops.push(Operand::MR(m.rs1()));
+                    ops.push(Operand::I(m.imm2() as i32));
+                    ops.push(Operand::I(m.shift() as i32));
+                }
+                Op::ThLoadFpIndexed(ref m) | Op::ThStoreFpIndexed(ref m) => {
+                    ops.push(Operand::F(m.fr()));
+                    ops.push(Operand::R(m.rs1()));
+                    ops.push(Operand::R(m.rs2()));
+                    ops.push(Operand::I(m.imm2() as i32));
+                }
+                Op::ThAddsl(x, ref r) => {
+                    ops.push(Operand::R(r.rd()));
+                    ops.push(Operand::R(r.rs1()));
+                    ops.push(Operand::R(r.rs2()));
+                    ops.push(Operand::I(x as i32));
+                }
+                Op::ThSrri(ref i) | Op::ThSrriw(ref i) | Op::ThTst(ref i) => {
+                    ops.push(Operand::R(i.rd()));
+                    ops.push(Operand::R(i.rs1()));
+                    ops.push(Operand::I(i.imm()));
+                }
+                Op::ThExt(ref e) | Op::ThExtu(ref e) => {
+                    ops.push(Operand::R(e.rd()));
+                    ops.push(Operand::R(e.rs1()));
+                    ops.push(Operand::I(e.msb() as i32));
+                    ops.push(Operand::I(e.lsb() as i32));
+                }
+                Op::ThFf0(ref i)
+                | Op::ThFf1(ref i)
+                | Op::ThRev(ref i)
+                | Op::ThRevw(ref i)
+                | Op::ThTstnbz(ref i) => {
+                    ops.push(Operand::R(i.rd()));
+                    ops.push(Operand::R(i.rs1()));
+                }
+                Op::ThMula(ref r)
+                | Op::ThMuls(ref r)
+                | Op::ThMulaw(ref r)
+                | Op::ThMulsw(ref r)
+                | Op::ThMulah(ref r)
+                | Op::ThMulsh(ref r)
+                | Op::ThMveqz(ref r)
+                | Op::ThMvnez(ref r) => {
+                    ops.push(Operand::R(r.rd()));
+                    ops.push(Operand::R(r.rs1()));
+                    ops.push(Operand::R(r.rs2()));
+                }
             },
         }
 
@@ -2116,6 +2632,16 @@ impl<D: RiscVDisassembler> Instr<D> {
 
 pub struct Mnem<'a, D: RiscVDisassembler + 'a>(&'a Instr<D>);
 impl<'a, D: RiscVDisassembler + 'a> Mnem<'a, D> {
+    fn int_width_suffix(width: usize) -> &'static str {
+        match width {
+            1 => "b",
+            2 => "h",
+            4 => "w",
+            8 => "d",
+            _ => unreachable!(),
+        }
+    }
+
     fn mnem(&self) -> &str {
         match self.0 {
             &Instr::Rv32(ref op) | &Instr::Rv16(ref op) => match *op {
@@ -2286,6 +2812,31 @@ impl<'a, D: RiscVDisassembler + 'a> Mnem<'a, D> {
                 Op::Rev8(..) => "rev8",
 
                 Op::WchMcpy(..) => "qk.mcpy",
+
+                Op::ThLoadUpdate(..) | Op::ThLoadIndexed(..) | Op::ThLoadPair(..) => "th.l",
+                Op::ThStoreUpdate(..) | Op::ThStoreIndexed(..) | Op::ThStorePair(..) => "th.s",
+                Op::ThLoadFpIndexed(..) => "th.fl",
+                Op::ThStoreFpIndexed(..) => "th.fs",
+
+                Op::ThAddsl(..) => "th.addsl",
+                Op::ThSrri(..) => "th.srri",
+                Op::ThSrriw(..) => "th.srriw",
+                Op::ThExt(..) => "th.ext",
+                Op::ThExtu(..) => "th.extu",
+                Op::ThFf0(..) => "th.ff0",
+                Op::ThFf1(..) => "th.ff1",
+                Op::ThRev(..) => "th.rev",
+                Op::ThRevw(..) => "th.revw",
+                Op::ThTstnbz(..) => "th.tstnbz",
+                Op::ThTst(..) => "th.tst",
+                Op::ThMula(..) => "th.mula",
+                Op::ThMuls(..) => "th.muls",
+                Op::ThMulaw(..) => "th.mulaw",
+                Op::ThMulsw(..) => "th.mulsw",
+                Op::ThMulah(..) => "th.mulah",
+                Op::ThMulsh(..) => "th.mulsh",
+                Op::ThMveqz(..) => "th.mveqz",
+                Op::ThMvnez(..) => "th.mvnez",
             },
         }
     }
@@ -2467,6 +3018,28 @@ impl<'a, D: RiscVDisassembler + 'a> Mnem<'a, D> {
 
                     Some(suf.into())
                 }
+                Op::ThLoadUpdate(ref m) | Op::ThStoreUpdate(ref m) => {
+                    let zx = if m.zx() { "u" } else { "" };
+                    let inc = if m.pre_inc() { "ib" } else { "ia" };
+
+                    Some(format!("{}{}{}", Self::int_width_suffix(m.width()), zx, inc).into())
+                }
+                Op::ThLoadIndexed(ref m) | Op::ThStoreIndexed(ref m) => {
+                    let uw = if m.uw() { "ur" } else { "r" };
+                    let zx = if m.zx() { "u" } else { "" };
+
+                    Some(format!("{}{}{}", uw, Self::int_width_suffix(m.width()), zx).into())
+                }
+                Op::ThLoadPair(ref m) | Op::ThStorePair(ref m) => {
+                    let zx = if m.zx() { "u" } else { "" };
+
+                    Some(format!("{}{}d", Self::int_width_suffix(m.width()), zx).into())
+                }
+                Op::ThLoadFpIndexed(ref m) | Op::ThStoreFpIndexed(ref m) => {
+                    let uw = if m.uw() { "ur" } else { "r" };
+
+                    Some(format!("{}{}", uw, Self::int_width_suffix(m.width())).into())
+                }
                 _ => None,
             },
         }
@@ -2520,6 +3093,128 @@ impl VendorExtension for ExtensionSupported {
     }
 }
 
+/// Decode a custom-0 (0b0001011) instruction as one of the T-Head vendor
+/// extensions (XTheadMemIdx, XTheadMemPair, XTheadFMemIdx, XTheadBa, XTheadBb,
+/// XTheadBs, XTheadMac, XTheadCondMov). Only called when the disassembler
+/// enables XTheadExtension; other vendors use custom-0 for unrelated encodings.
+fn decode_custom0_thead<D: RiscVDisassembler>(inst: Instr32) -> DisResult<Op<D>> {
+    let funct5 = inst.extract_bits(27, 5);
+
+    match inst.funct3() {
+        f3 @ (0b100 | 0b101) => {
+            let is_load = f3 == 0b100;
+
+            // funct5 0b111xx would be unsigned doubleword accesses in
+            // XTheadMemIdx; XTheadMemPair uses that space instead.
+            if funct5 >> 2 == 0b111 {
+                let m = ThMemPairInst::from_instr32(inst, is_load)?;
+                Ok(if is_load {
+                    Op::ThLoadPair(m)
+                } else {
+                    Op::ThStorePair(m)
+                })
+            } else {
+                // funct5 bit 0 selects the base-update forms, the rest are
+                // register indexed.
+                Ok(match (funct5 & 1 != 0, is_load) {
+                    (true, true) => Op::ThLoadUpdate(ThMemUpdateInst::from_instr32(inst, true)?),
+                    (true, false) => {
+                        Op::ThStoreUpdate(ThMemUpdateInst::from_instr32(inst, false)?)
+                    }
+                    (false, true) => {
+                        Op::ThLoadIndexed(ThMemIndexInst::from_instr32(inst, true)?)
+                    }
+                    (false, false) => {
+                        Op::ThStoreIndexed(ThMemIndexInst::from_instr32(inst, false)?)
+                    }
+                })
+            }
+        }
+        f3 @ (0b110 | 0b111) => {
+            let m = ThFpMemIndexInst::from_instr32(inst)?;
+            Ok(if f3 == 0b110 {
+                Op::ThLoadFpIndexed(m)
+            } else {
+                Op::ThStoreFpIndexed(m)
+            })
+        }
+        0b001 => decode_custom0_thead_funct3_001::<D>(inst),
+        f3 @ (0b010 | 0b011) => {
+            let e = ThExtInst::from_instr32(inst)?;
+            Ok(if f3 == 0b010 {
+                Op::ThExt(e)
+            } else {
+                Op::ThExtu(e)
+            })
+        }
+        _ => Err(Error::InvalidOpcode),
+    }
+}
+
+/// T-Head custom-0 funct3 = 001: XTheadBa, XTheadBb (except ext/extu),
+/// XTheadBs, XTheadMac and XTheadCondMov, distinguished by funct7 (bits 31:25).
+fn decode_custom0_thead_funct3_001<D: RiscVDisassembler>(inst: Instr32) -> DisResult<Op<D>> {
+    let int_width = <D::RegFile as RegFile>::Int::width();
+    let xlen = int_width as u32 * 8;
+    let rv64 = int_width == 8;
+    let rd = IntReg::new(inst.rd());
+    let rs1 = IntReg::new(inst.rs1());
+
+    if !rd.valid() || !rs1.valid() {
+        return Err(Error::BadRegister);
+    }
+
+    // Shift amount in bits 25:20, which must fit in XLEN.
+    let shamt6 = || {
+        let shamt = inst.extract_bits(20, 6);
+        if shamt < xlen {
+            Ok(ITypeInst::from_ops(rd, rs1, shamt as i32))
+        } else {
+            Err(Error::InvalidSubop)
+        }
+    };
+
+    // Single-source forms with the rs2 field fixed at zero.
+    let unary = || {
+        if inst.rs2() == 0 {
+            Ok(ITypeInst::from_ops(rd, rs1, 0))
+        } else {
+            Err(Error::InvalidSubop)
+        }
+    };
+
+    Ok(match inst.funct7() {
+        // XTheadBa: bits 31:27 == 0, bits 26:25 are imm2
+        f7 @ 0b0000000..=0b0000011 => Op::ThAddsl(f7 as u8, RTypeInst::new(inst)?),
+
+        // XTheadBb
+        0b0001000 | 0b0001001 => Op::ThSrri(shamt6()?),
+        0b0001010 if rv64 => Op::ThSrriw(ITypeInst::from_ops(rd, rs1, inst.rs2() as i32)),
+        0b1000000 => Op::ThTstnbz(unary()?),
+        0b1000001 => Op::ThRev(unary()?),
+        0b1000010 => Op::ThFf0(unary()?),
+        0b1000011 => Op::ThFf1(unary()?),
+        0b1001000 if rv64 => Op::ThRevw(unary()?),
+
+        // XTheadBs
+        0b1000100 | 0b1000101 => Op::ThTst(shamt6()?),
+
+        // XTheadMac
+        0b0010000 => Op::ThMula(RTypeInst::new(inst)?),
+        0b0010001 => Op::ThMuls(RTypeInst::new(inst)?),
+        0b0010010 if rv64 => Op::ThMulaw(RTypeInst::new(inst)?),
+        0b0010011 if rv64 => Op::ThMulsw(RTypeInst::new(inst)?),
+        0b0010100 => Op::ThMulah(RTypeInst::new(inst)?),
+        0b0010101 => Op::ThMulsh(RTypeInst::new(inst)?),
+
+        // XTheadCondMov
+        0b0100000 => Op::ThMveqz(RTypeInst::new(inst)?),
+        0b0100001 => Op::ThMvnez(RTypeInst::new(inst)?),
+
+        _ => return Err(Error::InvalidOpcode),
+    })
+}
+
 pub trait RiscVDisassembler: 'static + Debug + Sized + Copy + Clone + Send + Sync {
     type RegFile: RegFile;
     type MulDivExtension: StandardExtension;
@@ -2529,6 +3224,10 @@ pub trait RiscVDisassembler: 'static + Debug + Sized + Copy + Clone + Send + Syn
     type BitmanipZbbExtension: StandardExtension;
     type BitmanipZbsExtension: StandardExtension;
     type WCHExtension: VendorExtension;
+    /// T-Head vendor extensions on custom-0 (XTheadMemIdx, XTheadMemPair,
+    /// XTheadFMemIdx, XTheadBa, XTheadBb, XTheadBs, XTheadMac, XTheadCondMov).
+    /// T-Head's application cores (C906, C910) implement them as a set.
+    type XTheadExtension: VendorExtension;
 
     fn decode(addr: u64, bytes: &[u8]) -> DisResult<Instr<Self>> {
         use Error::*;
@@ -3036,7 +3735,10 @@ pub trait RiscVDisassembler: 'static + Debug + Sized + Copy + Clone + Send + Syn
 
                         Op::LoadFp(FpMemInst::new(width, fr, rs1, imm)?)
                     }
-                    // TODO CUSTOM_0
+                    // CUSTOM-0
+                    0b00010 if Self::XTheadExtension::supported() => {
+                        decode_custom0_thead::<Self>(inst)?
+                    }
                     0b00011 => {
                         // MISC-MEM
                         if Self::WCHExtension::supported()
@@ -3631,6 +4333,7 @@ impl<RF: RegFile> RiscVDisassembler for RiscVIMACDisassembler<RF> {
     type BitmanipZbbExtension = ExtensionSupported;
     type BitmanipZbsExtension = ExtensionSupported;
     type WCHExtension = ExtensionNotImplemented;
+    type XTheadExtension = ExtensionNotImplemented;
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -3645,4 +4348,22 @@ impl RiscVDisassembler for RiscVWCHDisassembler {
     type BitmanipZbbExtension = ExtensionSupported;
     type BitmanipZbsExtension = ExtensionSupported;
     type WCHExtension = ExtensionSupported;
+    type XTheadExtension = ExtensionNotImplemented;
+}
+
+/// T-Head XuanTie C906/C910 style RV64GC with the T-Head vendor extensions
+/// (as found in e.g. the Allwinner D1/D1s/F133)
+#[derive(Copy, Clone, Debug)]
+pub struct RiscVXTheadDisassembler();
+
+impl RiscVDisassembler for RiscVXTheadDisassembler {
+    type RegFile = Rv64GRegs;
+    type MulDivExtension = ExtensionSupported;
+    type AtomicExtension = ExtensionSupported;
+    type CompressedExtension = ExtensionSupported;
+    type BitmanipZbaExtension = ExtensionNotImplemented;
+    type BitmanipZbbExtension = ExtensionNotImplemented;
+    type BitmanipZbsExtension = ExtensionNotImplemented;
+    type WCHExtension = ExtensionNotImplemented;
+    type XTheadExtension = ExtensionSupported;
 }

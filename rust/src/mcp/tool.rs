@@ -258,13 +258,10 @@ impl McpToolCall {
         (!view.is_null()).then(|| unsafe { BinaryView::ref_from_raw(view) })
     }
 
-    /// The binary view, or the `no_active_binary_view` error to return with `?` when there is none.
+    /// The binary view, or the `binary_not_found` error to return with `?` when there is none.
     pub fn require_binary_view(&self) -> Result<Ref<BinaryView>, McpToolError> {
         self.binary_view().ok_or_else(|| {
-            McpToolError::new(
-                "no_active_binary_view",
-                "No active Binary Ninja binary view is selected",
-            )
+            McpToolError::new("binary_not_found", "The call has no binary to run against")
         })
     }
 

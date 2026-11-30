@@ -21,6 +21,26 @@
 <!--BEGIN HTML_CODE_FOLDING-->
 <script type="text/javascript" src="$relpath^codefolding.js"></script>
 <!--END HTML_CODE_FOLDING-->
+<!--BEGIN SEARCHENGINE-->
+<!--
+  Workaround for https://github.com/doxygen/doxygen/issues/12411: with DISABLE_INDEX=YES, Doxygen 1.18.0
+  omits this block on most pages and search.js never initializes, so search returns nothing.
+  Remove once the Doxygen version pinned in mise.toml includes the fix, then confirm search still works.
+  Leaving it in place after the fix is harmless (search.js reads this first copy), but the values are
+  hardcoded and must match Doxyfile-HTML (DISABLE_INDEX, HTML_DYNAMIC_MENUS, FULL_SIDEBAR, GENERATE_TREEVIEW).
+-->
+<script type="application/json" id="doxygen-config">
+{
+  "relPath": "$relpath^",
+  "generateTreeView": true,
+  "searchEngine": true,
+  "serverBasedSearch": false,
+  "disableIndex": true,
+  "dynamicMenus": true,
+  "fullSidebar": false
+}
+</script>
+<!--END SEARCHENGINE-->
 <!--BEGIN COPY_CLIPBOARD-->
 <script type="text/javascript" src="$relpath^clipboard.js"></script>
 <!--END COPY_CLIPBOARD-->

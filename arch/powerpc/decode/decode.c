@@ -1460,9 +1460,15 @@ static InstructionId DecodeSpe0x04(uint32_t word32, uint32_t decodeFlags)
 			return PPC_ID_SPE_EFSCFSI;
 
 		case 722:
+			if (a != 0)
+				return PPC_ID_INVALID;
+
 			return PPC_ID_SPE_EFSCFUF;
 
 		case 723:
+			if (a != 0)
+				return PPC_ID_INVALID;
+
 			return PPC_ID_SPE_EFSCFSF;
 
 		case 724:

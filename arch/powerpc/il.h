@@ -326,7 +326,12 @@ enum PPCIntrinsic : uint32_t
     PPC_INTRIN_EFSNEG,
     PPC_INTRIN_EFS_END,
     PPC_INTRIN_MTSPEFSCR,
-	PPC_INTRIN_INVALID = 0xFFFFFFFF,
+    // Append new EFS intrinsics here to preserve the existing sentinel/helper IDs.
+    PPC_INTRIN_EFSCFSF,
+    PPC_INTRIN_EFSCFUF,
+    PPC_INTRIN_EFSCTSF,
+    PPC_INTRIN_EFSCTUF,
+    PPC_INTRIN_INVALID = 0xFFFFFFFF,
 };
 
 bool GetLowLevelILForPPCInstruction(Architecture *arch, LowLevelILFunction& il, Instruction* instruction, uint64_t addr,

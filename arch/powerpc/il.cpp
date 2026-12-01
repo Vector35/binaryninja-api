@@ -241,40 +241,10 @@ static bool LiftBranches(Architecture* arch, LowLevelILFunction &il, const Instr
 		case PPC_ID_VLE_E_BCx:
 		case PPC_ID_VLE_SE_BC:
 		{
+			// LLIL decoding already normalizes VLE BO operands to PowerPC encodings.
 			uint8_t bo = instruction->operands[0].uimm;
 			uint8_t bi = instruction->operands[1].uimm;
 			uint64_t target = instruction->operands[2].label;
-
-			if (instruction->id == PPC_ID_VLE_E_BCx)
-			{
-				// Table 2-5. BO32 Field Encodings in VLEPEM,
-				// mapped to their equivalent BO fields for
-				// normal BC instructions
-				//
-				// 0b00 -> branch if condition false    | 0b00100
-				// 0b01 -> branch if condition true     | 0b01100
-				// 0b10 -> dec CTR, branch if CTR != 0  | 0b10000
-				// 0b11 -> dec CTR, branch if CTR == 0  | 0b10010
-				switch (bo)
-				{
-					case 0: bo = 0x04; break;
-					case 1: bo = 0x0c; break;
-					case 2: bo = 0x10; break;
-					case 3: bo = 0x12; break;
-					default:
-						; // unreachable
-				}
-			}
-			else if (instruction->id == PPC_ID_VLE_SE_BC)
-			{
-				// Table 2-6. BO16 Field Encodings in VLEPEM,
-				// mapped to their equivalent BO fields for
-				// normal BC instructions
-				//
-				// 0b0 -> branch if condition false    | 0b00100
-				// 0b1 -> branch if condition true     | 0b01100
-				bo = (bo << 3) | 0x4;
-			}
 
 			BNLowLevelILLabel *existingTakenLabel = il.GetLabelForAddress(arch, target);
 			BNLowLevelILLabel *existingFalseLabel = il.GetLabelForAddress(arch, addr + instruction->numBytes);
@@ -1119,7 +1089,7 @@ static void LiftFloatCompare(LowLevelILFunction& il, Instruction* instruction)
 }
 
 // e200z759n3CRM Rev. 2, Ch. 5, pp. 154-186:
-// All 26 scalar EFS instructions have instruction-specific value/status and
+// Scalar EFS instructions have instruction-specific value/status and
 // exception writeback semantics, including the sign-bit operations. As a
 // result, these intrinsics avoid substituting ordinary IEEE operations or
 // separately rounded MAC steps. Like native PPC FP, this models architectural
@@ -1129,8 +1099,7 @@ static void LiftScalarEFS(LowLevelILFunction& il, Instruction* instruction, uint
 	vector<ExprId> inputs;
 	for (size_t i = 1; i < instruction->numOperands; i++)
 		inputs.push_back(il.Register(4, instruction->operands[i].reg));
-	// Preserve the old destination for writeback suppression.
-	// For multiply and accumulate instructions, also keep the accumulator input.
+    // Preserve the old destination for writeback suppression.
 	inputs.push_back(il.Register(4, instruction->operands[0].reg));
 	inputs.push_back(il.Register(4, PPC_REG_SPEFSCR));
 	il.AddInstruction(il.Intrinsic({RegisterOrFlag::Register(instruction->operands[0].reg),
@@ -3282,8 +3251,30 @@ bool GetLowLevelILForPPCInstruction(Architecture *arch, LowLevelILFunction &il,
 			LiftScalarEFS(il, instruction, PPC_INTRIN_EFSCTUIZ);
 			break;
 
+		// e200z759n3CRM Rev. 2, Ch. 5, pp. 157, 159, 166, 169:
+		// Fractional conversions use low-word RB and FRMC.
+		case PPC_ID_SPE_EFSCFSF:
+			REQUIRE2OPS
+			LiftScalarEFS(il, instruction, PPC_INTRIN_EFSCFSF);
+			break;
+
+		case PPC_ID_SPE_EFSCFUF:
+			REQUIRE2OPS
+			LiftScalarEFS(il, instruction, PPC_INTRIN_EFSCFUF);
+			break;
+
+		case PPC_ID_SPE_EFSCTSF:
+			REQUIRE2OPS
+			LiftScalarEFS(il, instruction, PPC_INTRIN_EFSCTSF);
+			break;
+
+		case PPC_ID_SPE_EFSCTUF:
+			REQUIRE2OPS
+			LiftScalarEFS(il, instruction, PPC_INTRIN_EFSCTUF);
+			break;
+
 		// EFS predicates have instruction-specific state effects due to
-        // encodings that preclude using "normal" IEEE FP comparisons.
+		// encodings that preclude using "normal" IEEE FP comparisons.
 		case PPC_ID_SPE_EFSCMPEQ:
 			REQUIRE3OPS
 			LiftEFSCompare(il, instruction, PPC_INTRIN_EFSCMPEQ);

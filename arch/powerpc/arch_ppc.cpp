@@ -454,13 +454,17 @@ class PowerpcArchitecture: public Architecture
 				break;
 
 			case PPC_ID_VLE_SE_BLRx:
-				if (!instruction.flags.lk && (bo & 0x14) == 0x14)
+				if (!instruction.flags.lk)
 					result.AddBranch(FunctionReturn);
 				break;
 
 			case PPC_ID_BCCTRx:
-			case PPC_ID_VLE_SE_BCTRx:
 				if (!instruction.flags.lk && (bo & 0x14) == 0x14)
+					result.AddBranch(UnresolvedBranch);
+				break;
+
+			case PPC_ID_VLE_SE_BCTRx:
+				if (!instruction.flags.lk)
 					result.AddBranch(UnresolvedBranch);
 				break;
 
@@ -703,10 +707,15 @@ class PowerpcArchitecture: public Architecture
 		}
 	}
 
+	static bool IsScalarEFSIntrinsic(uint32_t intrinsic)
+	{
+		return (intrinsic >= PPC_INTRIN_EFSADD && intrinsic < PPC_INTRIN_EFS_END)
+			|| (intrinsic >= PPC_INTRIN_EFSCFSF && intrinsic <= PPC_INTRIN_EFSCTUF);
+	}
+
 	virtual string GetIntrinsicName(uint32_t intrinsic) override
 	{
-		if (((intrinsic >= PPC_INTRIN_EFSADD && intrinsic < PPC_INTRIN_EFS_END)
-			|| intrinsic == PPC_INTRIN_MTSPEFSCR)
+		if ((IsScalarEFSIntrinsic(intrinsic) || intrinsic == PPC_INTRIN_MTSPEFSCR)
 			&& !(decodeFlags & DECODE_FLAGS_SPE))
 			return "";
 		switch (intrinsic)
@@ -853,6 +862,10 @@ class PowerpcArchitecture: public Architecture
 		case PPC_INTRIN_EFSNABS: return "__efsnabs";
 		case PPC_INTRIN_EFSNEG: return "__efsneg";
 		case PPC_INTRIN_MTSPEFSCR: return "__mtspefscr";
+		case PPC_INTRIN_EFSCFSF: return "__efscfsf";
+		case PPC_INTRIN_EFSCFUF: return "__efscfuf";
+		case PPC_INTRIN_EFSCTSF: return "__efsctsf";
+		case PPC_INTRIN_EFSCTUF: return "__efsctuf";
 		default:
 			if ((decodeFlags & DECODE_FLAGS_PS))
 			{
@@ -874,6 +887,8 @@ class PowerpcArchitecture: public Architecture
 			for (uint32_t id = PPC_INTRIN_EFSADD; id < PPC_INTRIN_EFS_END; id++)
 				result.push_back(id);
 			result.push_back(PPC_INTRIN_MTSPEFSCR);
+			for (uint32_t id = PPC_INTRIN_EFSCFSF; id <= PPC_INTRIN_EFSCTUF; id++)
+				result.push_back(id);
 		}
 
 		// Double check someone didn't insert a new intrinsic at the beginning of our enum since we rely
@@ -883,6 +898,9 @@ class PowerpcArchitecture: public Architecture
 		static_assert(PPC_INTRIN_FRSP == 1 && PPC_PS_INTRIN_QUANTIZE == 3
 			&& PPC_PS_INTRIN_DEQUANTIZE == 4 && PPC_INTRIN_COPY_STRING_WORDS == 6,
 			"Existing PowerPC intrinsic IDs must not change.");
+		static_assert(PPC_INTRIN_ADDITIONAL_END == 86 && PPC_INTRIN_EFSADD == 87
+			&& PPC_INTRIN_EFSNEG == 112 && PPC_INTRIN_EFS_END == 113 && PPC_INTRIN_MTSPEFSCR == 114,
+			"Existing scalar EFS intrinsic and sentinel IDs must not change.");
 
 		// Normal intrinsics.
 		for (uint32_t id = PPC_INTRIN_CNTLZW; id < PPCIntrinsic::PPC_INTRIN_END; id++) {
@@ -924,7 +942,7 @@ class PowerpcArchitecture: public Architecture
 			return {NameAndType("old_spefscr", Type::IntegerType(4, false)),
 				NameAndType("value", Type::IntegerType(4, false))};
 		}
-		if (intrinsic >= PPC_INTRIN_EFSADD && intrinsic < PPC_INTRIN_EFS_END)
+		if (IsScalarEFSIntrinsic(intrinsic))
 		{
 			if (!(decodeFlags & DECODE_FLAGS_SPE))
 				return {};
@@ -1075,7 +1093,7 @@ class PowerpcArchitecture: public Architecture
 				return {};
 			return {Type::IntegerType(4, false)};
 		}
-		if (intrinsic >= PPC_INTRIN_EFSADD && intrinsic < PPC_INTRIN_EFS_END)
+		if (IsScalarEFSIntrinsic(intrinsic))
 		{
 			if (!(decodeFlags & DECODE_FLAGS_SPE))
 				return {};

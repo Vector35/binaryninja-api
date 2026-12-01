@@ -1182,7 +1182,7 @@ class Arm64Architecture : public Architecture
 	{
 		(void)addr;
 		// Return value is put in X0. The largest value that we can put into a single integer is 16 bits
-		if (value > 0xffff || len > 4)
+		if (value > 0xffff || len != 4)
 			return false;
 
 		uint32_t movValueR0 = 0xd2800000;
@@ -2819,13 +2819,16 @@ class Arm64MachoRelocationHandler : public RelocationHandler
 	{
 		(void)view;
 		(void)arch;
-		(void)len;
 
+		if (len < sizeof(uint32_t))
+			return false;
 		uint32_t insword = *(uint32_t*)dest;
 		auto info = reloc->GetInfo();
 
 		if (info.nativeType == BINARYNINJA_MANUAL_RELOCATION)
 		{  // Magic number defined in MachOView.cpp for chained fixups
+			if (len < sizeof(uint64_t))
+				return false;
 			*(uint64_t*)dest = info.target + info.addend;
 		}
 		else if (info.nativeType == ARM64_RELOC_BRANCH26)

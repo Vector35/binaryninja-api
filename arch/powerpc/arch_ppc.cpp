@@ -1680,7 +1680,7 @@ class PowerpcArchitecture: public Architecture
 		{
 			flag_out = IL_FLAGCLASS_CR0_S + (writeType - IL_FLAGWRITE_CR0_S);
 		}
-		
+
 		return flag_out;
 	}
 
@@ -1766,7 +1766,7 @@ class PowerpcArchitecture: public Architecture
 	virtual std::map<uint32_t, BNLowLevelILFlagCondition> GetFlagConditionsForSemanticFlagGroup(uint32_t semGroup) override
 	{
 		// MYLOG("%s() semgroup:%d", __func__, semGroup);
-		
+
 		uint32_t flagClassBase = IL_FLAGCLASS_CR0_S + ((semGroup / 10) * PPC_SUF_SZ);
 		uint32_t groupType = semGroup % 10;
 
@@ -2396,8 +2396,10 @@ class PowerpcArchitecture: public Architecture
 	{
 		(void)data;
 		(void)addr;
-		(void)len;
 		MYLOG("%s()\n", __func__);
+
+		if (len < sizeof(uint32_t))
+			return false;
 
 		uint32_t iw = *(uint32_t *)data;
 		if(endian == BigEndian)
@@ -2454,8 +2456,10 @@ class PowerpcArchitecture: public Architecture
 	{
 		MYLOG("%s()\n", __func__);
 
-		(void)len;
 		(void)addr;
+
+		if (len < sizeof(uint32_t))
+			return false;
 
 		uint32_t iwAfter = 0;
 		uint32_t iwBefore = *(uint32_t *)data;
@@ -2534,9 +2538,11 @@ class PowerpcArchitecture: public Architecture
 	{
 		(void)data;
 		(void)addr;
-		(void)len;
 		(void)value;
 		MYLOG("%s()\n", __func__);
+
+		if (len < sizeof(uint32_t))
+			return false;
 
 		if(value > 0x4000)
 			return false;

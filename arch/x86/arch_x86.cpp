@@ -5935,7 +5935,7 @@ public:
 	{
 		(void)view;
 		(void)arch;
-		(void)len;
+
 		auto info = reloc->GetInfo();
 		uint64_t pcRelAddr = info.pcRelative ? reloc->GetAddress() : 0;
 		// TODO these need tested
@@ -5948,10 +5948,14 @@ public:
 		{
 		case (uint64_t)-1: // Magic number defined in MachOView.cpp
 			// We need to write a jump absolute `jmp target`
+			if (len < 5)
+				return false;
 			dest[0] = '\xe9';
 			((uint32_t*)&dest[1])[0] = target + (uint32_t)info.addend - (uint32_t)reloc->GetAddress() - 5;
 			break;
 		case (uint64_t)-2: // Magic number defined in MachOView.cpp
+			if (len < 4)
+				return false;
 			dest32[0] = target + (uint32_t)info.addend;
 			break;
 		case GENERIC_RELOC_VANILLA:
@@ -5960,7 +5964,11 @@ public:
 				// TODO these need tested
 				// case 1: *dest8 = target - pcRelAddr; break;
 				// case 2: *dest16 = target - pcRelAddr; break;
-				case 4: *dest32 = (uint32_t)(target - pcRelAddr); break;
+				case 4:
+					if (len < 4)
+						return false;
+					*dest32 = (uint32_t)(target - pcRelAddr);
+					break;
 				default: break;
 			}
 			// TODO rebasing
@@ -6136,9 +6144,13 @@ public:
 		case X86_64_RELOC_SUBTRACTOR:
 			if (!info.next)
 				break;
+			if (len < sizeof(uint64_t))
+				return false;
 			dest64[0] = dest64[0] + info.next->target - target;
 			break;
 		case (uint64_t) -2:
+			if (len < sizeof(uint64_t))
+				return false;
 			dest64[0] = info.target + info.addend;
 			break;
 		}
@@ -6231,11 +6243,14 @@ public:
 			// When we're actually applying this we don't need to change the 3 first bytes,
 			// just apply it to the immediate and it's fine. However, we track all seven
 			// variable bytes so we don't lie to the user.
+			if (len < 3 + sizeof(uint32_t))
+				return false;
 			dest += 3;
 			uint64_t pc = reloc->GetAddress() + 3;
 			uint64_t addend = 0;
-			if (info.implicitAddend && info.size < sizeof(addend))
-				memcpy(&addend, dest, reloc->GetInfo().size);
+			// info.size covers the 3 prefix bytes too. addend is only the 32-bit immediate
+			if (info.implicitAddend)
+				memcpy(&addend, dest, sizeof(uint32_t));
 			else
 				addend = info.addend;
 			uint32_t write = (uint32_t)(reloc->GetTarget() + addend - pc);
@@ -6245,16 +6260,22 @@ public:
 		case R_X86_64_IRELATIVE: {
 			// What???????
 			uint64_t write = info.addend;
+			if (len < sizeof(uint64_t))
+				return false;
 			memcpy(dest, (uint8_t*)&write, sizeof(uint64_t));
 			return true;
 		}
 		case R_X86_64_DTPMOD64: {
 			uint64_t write = 0;
+			if (len < sizeof(uint64_t))
+				return false;
 			memcpy(dest, (uint8_t*)&write, sizeof(uint64_t));
 			return true;
 		}
 		case R_X86_64_DTPOFF64: {
 			uint64_t write = reloc->GetTarget() + info.addend;
+			if (len < sizeof(uint64_t))
+				return false;
 			memcpy(dest, (uint8_t*)&write, sizeof(uint64_t));
 			return true;
 		}

@@ -8,6 +8,7 @@
 #include <mutex>
 #include <sstream>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 #include "peview.h"
 #include "coffview.h"
@@ -1623,6 +1624,19 @@ bool PEView::Init()
 		m_logger->LogWarn("Skipped optional PE COFF symbols: %s. COFF-derived names and function hints may be unavailable.", e.what());
 	}
 
+	vector<string> libraries;
+	vector<string> libraryFound;
+	unordered_set<string> importedLibraryNames;
+	const auto recordImportedLibrary = [&](const string& name, const string& lowerName,
+		const vector<Ref<TypeLibrary>>& typeLibs) {
+		if (importedLibraryNames.insert(lowerName).second)
+		{
+			libraries.push_back(name);
+			libraryFound.push_back(typeLibs.empty() ? string() : typeLibs.front()->GetName());
+		}
+	};
+	bool parsedImportDirectory = false;
+
 	try
 	{
 		PEDataDirectory dir;
@@ -1635,8 +1649,6 @@ bool PEView::Init()
 		if (dir.virtualAddress > 0)
 		{
 			size_t numImportEntries = 0;
-			vector<Ref<Metadata>> libraries;
-			vector<Ref<Metadata>> libraryFound;
 			while (true)
 			{
 				// Read in next directory entry
@@ -1670,7 +1682,6 @@ bool PEView::Init()
 				{
 					externLib = AddExternalLibrary(importDirEntry.name, {}, true);
 				}
-				libraries.push_back(new Metadata(string(importDirEntry.name)));
 				string lowerName = importDirEntry.name;
 				std::transform(lowerName.begin(), lowerName.end(), lowerName.begin(),
 						[](unsigned char c){ return std::tolower(c); });
@@ -1687,6 +1698,8 @@ bool PEView::Init()
 						typeLib->GetName().c_str(), typeLib->GetGuid().c_str());
 				}
 
+				recordImportedLibrary(importDirEntry.name, lowerName, typeLibs);
+
 				Ref<Metadata> ordinals;
 				if (typeLibs.size())
 				{
@@ -1695,7 +1708,6 @@ bool PEView::Init()
 						char ordinal_subsystem[64];
 						snprintf(ordinal_subsystem, sizeof(ordinal_subsystem), "ordinals_%hu_%hu", opt.majorOSVersion, opt.minorOSVersion);
 						ordinals = typeLib->QueryMetadata("ordinals");
-						libraryFound.push_back(new Metadata(string(typeLib->GetName())));
 						if (ordinals && ordinals->IsString())
 							ordinals = typeLib->QueryMetadata(ordinals->GetString());
 
@@ -1703,8 +1715,6 @@ bool PEView::Init()
 							ordinals = nullptr;
 					}
 				}
-				else
-					libraryFound.push_back(new Metadata(string("")));
 
 
 				size_t dotPos = importDirEntry.name.rfind('.');
@@ -1801,8 +1811,7 @@ bool PEView::Init()
 				numImportEntries++;
 			}
 
-			StoreMetadata("Libraries", new Metadata(libraries), MetadataStoreEphemeral);
-			StoreMetadata("LibraryFound", new Metadata(libraryFound), MetadataStoreEphemeral);
+			parsedImportDirectory = true;
 			if (numImportEntries)
 			{
 				// Create Import Directory Table Type
@@ -2269,6 +2278,8 @@ bool PEView::Init()
 						typeLib->GetName().c_str(), typeLib->GetGuid().c_str());
 				}
 
+				recordImportedLibrary(entryName, lowerName, typeLibs);
+
 				Ref<Metadata> ordinals;
 				for (const auto& typeLib : typeLibs)
 					ordinals = typeLib->QueryMetadata("ordinals");
@@ -2386,6 +2397,12 @@ bool PEView::Init()
 	catch (std::exception& e)
 	{
 		m_logger->LogWarn("Failed to parse Delay Import Descriptor directory: %s\n", e.what());
+	}
+
+	if (parsedImportDirectory || !libraries.empty())
+	{
+		StoreMetadata("Libraries", new Metadata(libraries), MetadataStoreEphemeral);
+		StoreMetadata("LibraryFound", new Metadata(libraryFound), MetadataStoreEphemeral);
 	}
 
 	try

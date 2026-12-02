@@ -20784,6 +20784,23 @@ namespace BinaryNinja {
 		std::string GetAPIName();
 		bool IsModuleInstalled(const std::string& modules);
 
+		/*! Returns whether this provider supports noninteractive script execution. */
+		bool SupportsScriptExecution() const;
+
+		/*! Executes source in a fresh scope and waits for completion.
+
+		    \param source UTF-8 script source.
+		    \param view Optional binary context, borrowed for this call.
+		    \param isCancelled Optional predicate checked at the provider's cancellation points.
+		    \param output Optional recipient for UTF-8 text. The bool indicates error output.
+		    The provider may invoke the callbacks on other threads. Callback invocations are
+		    serialized and finish before this call returns. Copy output text if it must outlive
+		    the output callback.
+		*/
+		BNScriptingRunResult RunScript(const std::string& source, BinaryView* view = nullptr,
+		    const std::function<bool()>& isCancelled = {},
+		    const std::function<void(std::string_view, bool)>& output = {});
+
 		static std::vector<Ref<ScriptingProvider>> GetList();
 		static Ref<ScriptingProvider> GetByName(const std::string& name);
 		static Ref<ScriptingProvider> GetByAPIName(const std::string& apiName);

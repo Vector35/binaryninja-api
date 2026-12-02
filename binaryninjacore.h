@@ -37,7 +37,7 @@
 // Current ABI version for linking to the core. This is incremented any time
 // there are changes to the API that affect linking, including new functions,
 // new types, or modifications to existing functions or types.
-#define BN_CURRENT_CORE_ABI_VERSION 196
+#define BN_CURRENT_CORE_ABI_VERSION 197
 
 // Minimum ABI version that is supported for loading of plugins. Plugins that
 // are linked to an ABI version less than this will not be able to load and
@@ -3343,6 +3343,14 @@ extern "C"
 		ScriptExecutionCancelled
 	};
 
+	BN_ENUM(uint8_t, BNScriptingRunResult)
+	{
+		ScriptingRunUnsupported,
+		ScriptingRunSucceeded,
+		ScriptingRunFailed,
+		ScriptingRunCancelled
+	};
+
 	BN_ENUM(uint8_t, BNPluginDependencyDecision)
 	{
 		PluginDependencyReinstall,
@@ -3448,6 +3456,20 @@ extern "C"
 		bool (*loadModule)(void* ctxt, const char* repoPath, const char* pluginPath, bool force);
 		bool (*installModules)(void* ctxt, const char* modules);
 	} BNScriptingProviderCallbacks;
+
+	// Optional callbacks for a single noninteractive script run. Output text is UTF-8.
+	typedef struct BNScriptingRunCallbacks
+	{
+		void* context;
+		bool (*isCancelled)(void* ctxt);
+		void (*output)(void* ctxt, const void* text, size_t length, bool isError);
+	} BNScriptingRunCallbacks;
+
+	// Execute source in a fresh scope and return after the script finishes. A null view
+	// indicates there is no binary context. Call isCancelled at cooperative checkpoints.
+	// Calls to the supplied callbacks must be serialized and complete before returning.
+	typedef BNScriptingRunResult (*BNScriptingRunCallback)(
+	    void* providerContext, const char* source, BNBinaryView* view, const BNScriptingRunCallbacks* callbacks);
 
 	typedef struct BNScriptingOutputListener
 	{
@@ -8801,6 +8823,14 @@ extern "C"
 	BINARYNINJACOREAPI char* BNGetScriptingProviderName(BNScriptingProvider* provider);
 	BINARYNINJACOREAPI char* BNGetScriptingProviderAPIName(BNScriptingProvider* provider);
 	BINARYNINJACOREAPI BNScriptingInstance* BNCreateScriptingProviderInstance(BNScriptingProvider* provider);
+	// Register noninteractive script execution. The callback and context must stay valid
+	// for all runs that use them, including runs in progress when the registration changes.
+	BINARYNINJACOREAPI void BNSetScriptingProviderRunCallback(
+	    BNScriptingProvider* provider, void* context, BNScriptingRunCallback callback);
+	BINARYNINJACOREAPI bool BNScriptingProviderSupportsScriptExecution(BNScriptingProvider* provider);
+	// Source is nul-terminated UTF-8. The view and callbacks, if present, are borrowed for this call.
+	BINARYNINJACOREAPI BNScriptingRunResult BNRunScript(
+	    BNScriptingProvider* provider, const char* source, BNBinaryView* view, const BNScriptingRunCallbacks* callbacks);
 	BINARYNINJACOREAPI bool BNLoadScriptingProviderModule(
 	    BNScriptingProvider* provider, const char* repository, const char* module, bool force);
 	BINARYNINJACOREAPI bool BNInstallScriptingProviderModules(BNScriptingProvider* provider, const char* modules);

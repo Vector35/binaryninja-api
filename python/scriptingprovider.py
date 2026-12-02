@@ -23,12 +23,15 @@ import code
 import ctypes
 import dataclasses
 import importlib
+import operator as _operator
 import os
 import re
 import subprocess
 import sys
 import threading
 import traceback
+import types as _types
+import uuid as _uuid
 
 from collections.abc import Callable
 from ctypes.util import find_library
@@ -52,7 +55,7 @@ from . import log
 from .extensionmanager import RepositoryManager
 from .requirementcheck import (pip_dependency_conflicts, pip_requirements_excluding_packages,
 	pip_requirements_from_dependency_metadata, pip_requirements_satisfied)
-from .enums import ScriptingProviderExecuteResult, ScriptingProviderInputReadyState
+from .enums import ScriptingProviderExecuteResult, ScriptingProviderInputReadyState, ScriptingRunResult
 from .settings import Settings
 from .enums import SettingsScope
 import json
@@ -599,7 +602,8 @@ class _PythonScriptingInstanceOutput:
 		return self.orig.tell()
 
 	def writelines(self, lines):
-		return self.write('\n'.join(lines))
+		for line in lines:
+			self.write(line)
 
 	def write(self, data):
 		interpreter = None
@@ -624,7 +628,7 @@ class _PythonScriptingInstanceOutput:
 					else:
 						logger.log_info(line)
 			else:
-				self.orig.write(data)
+				return self.orig.write(data)
 		else:
 			PythonScriptingInstance._interpreter.value = None
 			try:
@@ -637,6 +641,7 @@ class _PythonScriptingInstanceOutput:
 					interpreter.instance.output(data)
 			finally:
 				PythonScriptingInstance._interpreter.value = interpreter
+		return len(data)
 
 
 class _PythonScriptingInstanceInput:
@@ -646,36 +651,107 @@ class _PythonScriptingInstanceInput:
 	def isatty(self):
 		return False
 
-	def read(self, size):
-		interpreter = None
-		if hasattr(PythonScriptingInstance._interpreter, "value"):
-			interpreter = PythonScriptingInstance._interpreter.value
-
+	def read(self, size=-1):
+		interpreter = getattr(PythonScriptingInstance._interpreter, "value", None)
 		if interpreter is None:
 			return self.orig.read(size)
-		else:
-			PythonScriptingInstance._interpreter.value = None
-			try:
-				result = interpreter.read(size)
-			finally:
-				PythonScriptingInstance._interpreter.value = interpreter
-			return result
 
-	def readline(self):
-		interpreter = None
-		if hasattr(PythonScriptingInstance._interpreter, "value"):
-			interpreter = PythonScriptingInstance._interpreter.value
+		size = -1 if size is None else _operator.index(size)
+		if size == 0:
+			return ""
+		PythonScriptingInstance._interpreter.value = None
+		try:
+			return interpreter.read(size)
+		finally:
+			PythonScriptingInstance._interpreter.value = interpreter
 
+	def readline(self, size=-1):
+		interpreter = getattr(PythonScriptingInstance._interpreter, "value", None)
 		if interpreter is None:
-			return self.orig.readline()
-		else:
-			result = ""
-			while True:
-				data = interpreter.read(1)
-				result += data
-				if (len(data) == 0) or (data == "\n"):
-					break
-			return result
+			return self.orig.readline(size)
+
+		size = -1 if size is None else _operator.index(size)
+		result = []
+		while size < 0 or len(result) < size:
+			character = interpreter.read(1)
+			if not character:
+				break
+			result.append(character)
+			if character == "\n":
+				break
+		return "".join(result)
+
+	def readlines(self, hint=-1):
+		if getattr(PythonScriptingInstance._interpreter, "value", None) is None:
+			return self.orig.readlines(hint)
+
+		hint = -1 if hint is None else _operator.index(hint)
+		lines = []
+		length = 0
+		for line in self:
+			lines.append(line)
+			length += len(line)
+			if hint > 0 and length > hint:
+				break
+		return lines
+
+	def __iter__(self):
+		return self
+
+	def __next__(self):
+		line = self.readline()
+		if not line:
+			raise StopIteration
+		return line
+
+
+class _ScriptingRunCancelled(BaseException):
+	pass
+
+
+class _ScriptingRunIO:
+	"""Connect a batch script to its caller's output and cancellation callbacks."""
+
+	def __init__(self, callbacks):
+		self._callbacks = callbacks.contents if callbacks else None
+		self._lock = threading.RLock()
+		self._cancelled = False
+
+	@property
+	def instance(self):
+		# The stream wrappers select interpreter.instance for output.
+		return self
+
+	def read(self, size):
+		return ""
+
+	def _write(self, text, is_error):
+		data = text.encode("utf-8", errors="backslashreplace")
+		with self._lock:
+			if self._callbacks is not None and self._callbacks.output:
+				self._callbacks.output(self._callbacks.context, data, len(data), is_error)
+
+	def output(self, text):
+		self._write(text, False)
+
+	def error(self, text):
+		self._write(text, True)
+
+	def warning(self, text):
+		self.error(text)
+
+	def check_cancelled(self) -> None:
+		with self._lock:
+			callbacks = self._callbacks
+			if not self._cancelled and callbacks is not None and callbacks.isCancelled:
+				self._cancelled = callbacks.isCancelled(callbacks.context)
+			if self._cancelled:
+				raise _ScriptingRunCancelled()
+
+	def close(self):
+		# A retained checkpoint can outlive the borrowed C callbacks.
+		with self._lock:
+			self._callbacks = None
 
 
 class BlacklistedDict(dict):
@@ -1141,11 +1217,53 @@ from binaryninja import *
 			return None, 0
 		return result
 
+
 class PythonScriptingProvider(ScriptingProvider):
 	name = "Python"
 	apiName = f"python{sys.version_info.major}"  # Used for plugin compatibility testing
 	instance_class: TypeHintType[PythonScriptingInstance] = PythonScriptingInstance
 	magic_variables: Dict[str, 'MagicVariable'] = {}
+
+	def register(self):
+		super().register()
+		self._run_cb = core.BNScriptingRunCallback(self._run_script)
+		core.BNSetScriptingProviderRunCallback(self.handle, None, self._run_cb)
+
+	def _run_script(self, _ctxt, source, view, callbacks):
+		script_io = _ScriptingRunIO(callbacks)
+		interpreter = PythonScriptingInstance._interpreter
+		previous_interpreter = getattr(interpreter, "value", None)
+		filename = "<binaryninja-script>"
+		module_name = f"_binaryninja_script_{_uuid.uuid4().hex}"
+		module = _types.ModuleType(module_name)
+
+		try:
+			_ensure_stdio_wrapped()
+			interpreter.value = script_io
+			script_io.check_cancelled()
+
+			bv = binaryview.BinaryView(handle=core.BNNewViewReference(view)) if view else None
+			module.__dict__.update(
+				__file__=filename, binaryninja=binaryninja, bv=bv, current_view=bv,
+				check_cancelled=script_io.check_cancelled,
+			)
+			compiled = compile(source.decode("utf-8"), filename, "exec", dont_inherit=True)
+			# Pickle and deferred annotations use the script's actual defining module.
+			sys.modules[module_name] = module
+			script_io.check_cancelled()
+			exec(compiled, module.__dict__)
+			script_io.check_cancelled()
+			return ScriptingRunResult.ScriptingRunSucceeded
+		except _ScriptingRunCancelled:
+			return ScriptingRunResult.ScriptingRunCancelled
+		except BaseException:
+			script_io.error(traceback.format_exc())
+			return ScriptingRunResult.ScriptingRunFailed
+		finally:
+			if sys.modules.get(module_name) is module:
+				del sys.modules[module_name]
+			interpreter.value = previous_interpreter
+			script_io.close()
 
 	@dataclasses.dataclass
 	class MagicVariable:
@@ -1536,10 +1654,21 @@ original_stdout = sys.stdout
 original_stderr = sys.stderr
 
 
+_stdio_wrap_lock = threading.Lock()
+
+
+def _ensure_stdio_wrapped():
+	with _stdio_wrap_lock:
+		if not isinstance(sys.stdin, _PythonScriptingInstanceInput):
+			sys.stdin = _PythonScriptingInstanceInput(sys.stdin)
+		if not isinstance(sys.stdout, _PythonScriptingInstanceOutput):
+			sys.stdout = _PythonScriptingInstanceOutput(sys.stdout, False)
+		if not isinstance(sys.stderr, _PythonScriptingInstanceOutput):
+			sys.stderr = _PythonScriptingInstanceOutput(sys.stderr, True)
+
+
 def redirect_stdio():
-	sys.stdin = _PythonScriptingInstanceInput(sys.stdin)
-	sys.stdout = _PythonScriptingInstanceOutput(sys.stdout, False)
-	sys.stderr = _PythonScriptingInstanceOutput(sys.stderr, True)
+	_ensure_stdio_wrapped()
 	sys.excepthook = sys.__excepthook__
 
 

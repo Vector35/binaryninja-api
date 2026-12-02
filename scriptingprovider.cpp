@@ -1,5 +1,7 @@
 #include "binaryninjaapi.h"
 
+#include <exception>
+
 using namespace BinaryNinja;
 using namespace std;
 
@@ -444,6 +446,64 @@ string ScriptingProvider::GetAPIName()
 bool ScriptingProvider::IsModuleInstalled(const string& modules)
 {
 	return BNIsScriptingProviderModuleInstalled(m_object, modules.c_str());
+}
+
+
+bool ScriptingProvider::SupportsScriptExecution() const
+{
+	return BNScriptingProviderSupportsScriptExecution(m_object);
+}
+
+
+BNScriptingRunResult ScriptingProvider::RunScript(const std::string& source, BinaryView* view,
+    const std::function<bool()>& isCancelled, const std::function<void(std::string_view, bool)>& output)
+{
+	if (source.find('\0') != std::string::npos)
+		return ScriptingRunFailed;
+
+	struct RunContext
+	{
+		const std::function<bool()>& isCancelled;
+		const std::function<void(std::string_view, bool)>& output;
+		std::exception_ptr exception;
+	};
+	RunContext context {isCancelled, output, {}};
+	BNScriptingRunCallbacks callbacks {};
+	callbacks.context = &context;
+	callbacks.isCancelled = [](void* ctxt) {
+		auto& context = *static_cast<RunContext*>(ctxt);
+		if (context.exception)
+			return true;
+		try
+		{
+			return context.isCancelled && context.isCancelled();
+		}
+		catch (...)
+		{
+			context.exception = std::current_exception();
+			return true;
+		}
+	};
+	if (output)
+	{
+		callbacks.output = [](void* ctxt, const void* text, size_t length, bool isError) {
+			auto& context = *static_cast<RunContext*>(ctxt);
+			if (context.exception)
+				return;
+			try
+			{
+				context.output(std::string_view(static_cast<const char*>(text), length), isError);
+			}
+			catch (...)
+			{
+				context.exception = std::current_exception();
+			}
+		};
+	}
+	BNScriptingRunResult result = BNRunScript(m_object, source.c_str(), view ? view->GetObject() : nullptr, &callbacks);
+	if (context.exception)
+		std::rethrow_exception(context.exception);
+	return result;
 }
 
 

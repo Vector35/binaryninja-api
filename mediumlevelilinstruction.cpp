@@ -688,6 +688,12 @@ const MediumLevelILInstruction MediumLevelILInstructionList::operator[](size_t i
 }
 
 
+ExprId MediumLevelILInstructionList::GetExprIndex(size_t i) const
+{
+	return (ExprId)m_list[i];
+}
+
+
 MediumLevelILInstructionList::operator vector<MediumLevelILInstruction>() const
 {
 	vector<MediumLevelILInstruction> result;
@@ -702,8 +708,8 @@ MediumLevelILInstructionList::operator vector<ExprId>() const
 {
 	vector<ExprId> result;
 	result.reserve(size());
-	for (auto i : *this)
-		result.push_back(i.exprIndex);
+	for (size_t i = 0; i < size(); i++)
+		result.push_back(GetExprIndex(i));
 	return result;
 }
 

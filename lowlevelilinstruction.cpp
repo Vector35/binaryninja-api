@@ -844,6 +844,12 @@ const LowLevelILInstruction LowLevelILInstructionList::operator[](size_t i) cons
 }
 
 
+ExprId LowLevelILInstructionList::GetExprIndex(size_t i) const
+{
+	return (ExprId)m_list[i];
+}
+
+
 LowLevelILInstructionList::operator vector<LowLevelILInstruction>() const
 {
 	vector<LowLevelILInstruction> result;
@@ -858,8 +864,8 @@ LowLevelILInstructionList::operator vector<ExprId>() const
 {
 	vector<ExprId> result;
 	result.reserve(size());
-	for (auto i : *this)
-		result.push_back(i.exprIndex);
+	for (size_t i = 0; i < size(); i++)
+		result.push_back(GetExprIndex(i));
 	return result;
 }
 

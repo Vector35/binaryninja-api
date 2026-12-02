@@ -531,6 +531,7 @@ namespace BinaryNinja
 		const_iterator end() const;
 		size_t size() const;
 		const LowLevelILInstruction operator[](size_t i) const;
+		ExprId GetExprIndex(size_t i) const;
 
 		operator _STD_VECTOR<LowLevelILInstruction>() const;
 		operator _STD_VECTOR<ExprId>() const;

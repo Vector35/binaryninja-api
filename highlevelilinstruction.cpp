@@ -289,6 +289,13 @@ static constexpr std::array s_instructionOperandUsage = {
 VALIDATE_INSTRUCTION_ORDER(s_instructionOperandUsage);
 
 
+void PushExprsInReverse(stack<size_t>& toProcess, const HighLevelILInstructionList& exprs)
+{
+	for (size_t i = exprs.size(); i > 0; i--)
+		toProcess.push(exprs.GetExprIndex(i - 1));
+}
+
+
 } // unnamed namespace
 
 
@@ -492,6 +499,12 @@ const HighLevelILInstruction HighLevelILInstructionList::operator[](size_t i) co
 }
 
 
+ExprId HighLevelILInstructionList::GetExprIndex(size_t i) const
+{
+	return (ExprId)m_list[i];
+}
+
+
 HighLevelILInstructionList::operator vector<HighLevelILInstruction>() const
 {
 	vector<HighLevelILInstruction> result;
@@ -506,8 +519,8 @@ HighLevelILInstructionList::operator vector<ExprId>() const
 {
 	vector<ExprId> result;
 	result.reserve(size());
-	for (auto i : *this)
-		result.push_back(i.exprIndex);
+	for (size_t i = 0; i < size(); i++)
+		result.push_back(GetExprIndex(i));
 	return result;
 }
 
@@ -1135,13 +1148,10 @@ HighLevelILInstruction HighLevelILInstructionBase::GetParent() const
 
 void HighLevelILInstruction::CollectSubExprs(stack<size_t>& toProcess) const
 {
-	vector<HighLevelILInstruction> exprs;
 	switch (operation)
 	{
 	case HLIL_BLOCK:
-		exprs = GetBlockExprs<HLIL_BLOCK>();
-		for (auto i = exprs.rbegin(); i != exprs.rend(); ++i)
-			toProcess.push(i->exprIndex);
+		PushExprsInReverse(toProcess, GetBlockExprs<HLIL_BLOCK>());
 		break;
 	case HLIL_IF:
 		if (ast)
@@ -1191,9 +1201,7 @@ void HighLevelILInstruction::CollectSubExprs(stack<size_t>& toProcess) const
 	case HLIL_SWITCH:
 		if (ast)
 		{
-			exprs = GetCases<HLIL_SWITCH>();
-			for (auto i = exprs.rbegin(); i != exprs.rend(); ++i)
-				toProcess.push(i->exprIndex);
+			PushExprsInReverse(toProcess, GetCases<HLIL_SWITCH>());
 			toProcess.push(GetDefaultExpr<HLIL_SWITCH>().exprIndex);
 		}
 		toProcess.push(GetConditionExpr<HLIL_SWITCH>().exprIndex);
@@ -1201,9 +1209,7 @@ void HighLevelILInstruction::CollectSubExprs(stack<size_t>& toProcess) const
 	case HLIL_CASE:
 		if (ast)
 			toProcess.push(GetTrueExpr<HLIL_CASE>().exprIndex);
-		exprs = GetValueExprs<HLIL_CASE>();
-		for (auto i = exprs.rbegin(); i != exprs.rend(); ++i)
-			toProcess.push(i->exprIndex);
+		PushExprsInReverse(toProcess, GetValueExprs<HLIL_CASE>());
 		break;
 	case HLIL_VAR_INIT:
 		toProcess.push(GetSourceExpr<HLIL_VAR_INIT>().exprIndex);
@@ -1216,9 +1222,7 @@ void HighLevelILInstruction::CollectSubExprs(stack<size_t>& toProcess) const
 		toProcess.push(GetSourceExpr<HLIL_ASSIGN>().exprIndex);
 		break;
 	case HLIL_ASSIGN_UNPACK:
-		exprs = GetDestExprs<HLIL_ASSIGN_UNPACK>();
-		for (auto i = exprs.rbegin(); i != exprs.rend(); ++i)
-			toProcess.push(i->exprIndex);
+		PushExprsInReverse(toProcess, GetDestExprs<HLIL_ASSIGN_UNPACK>());
 		toProcess.push(GetSourceExpr<HLIL_ASSIGN_UNPACK>().exprIndex);
 		break;
 	case HLIL_ASSIGN_MEM_SSA:
@@ -1226,9 +1230,7 @@ void HighLevelILInstruction::CollectSubExprs(stack<size_t>& toProcess) const
 		toProcess.push(GetSourceExpr<HLIL_ASSIGN_MEM_SSA>().exprIndex);
 		break;
 	case HLIL_ASSIGN_UNPACK_MEM_SSA:
-		exprs = GetDestExprs<HLIL_ASSIGN_UNPACK_MEM_SSA>();
-		for (auto i = exprs.rbegin(); i != exprs.rend(); ++i)
-			toProcess.push(i->exprIndex);
+		PushExprsInReverse(toProcess, GetDestExprs<HLIL_ASSIGN_UNPACK_MEM_SSA>());
 		toProcess.push(GetSourceExpr<HLIL_ASSIGN_UNPACK_MEM_SSA>().exprIndex);
 		break;
 	case HLIL_STRUCT_FIELD:
@@ -1256,45 +1258,31 @@ void HighLevelILInstruction::CollectSubExprs(stack<size_t>& toProcess) const
 		toProcess.push(GetSourceExpr<HLIL_DEREF_FIELD_SSA>().exprIndex);
 		break;
 	case HLIL_STRUCT_INIT:
-		exprs = GetFieldExprs<HLIL_STRUCT_INIT>();
-		for (auto i = exprs.rbegin(); i != exprs.rend(); ++i)
-			toProcess.push(i->exprIndex);
+		PushExprsInReverse(toProcess, GetFieldExprs<HLIL_STRUCT_INIT>());
 		break;
 	case HLIL_STRUCT_INIT_FIELD:
 		toProcess.push(GetSourceExpr<HLIL_STRUCT_INIT_FIELD>().exprIndex);
 		break;
 	case HLIL_CALL:
 		toProcess.push(GetDestExpr<HLIL_CALL>().exprIndex);
-		exprs = GetParameterExprs<HLIL_CALL>();
-		for (auto i = exprs.rbegin(); i != exprs.rend(); ++i)
-			toProcess.push(i->exprIndex);
+		PushExprsInReverse(toProcess, GetParameterExprs<HLIL_CALL>());
 		break;
 	case HLIL_SYSCALL:
-		exprs = GetParameterExprs<HLIL_SYSCALL>();
-		for (auto i = exprs.rbegin(); i != exprs.rend(); ++i)
-			toProcess.push(i->exprIndex);
+		PushExprsInReverse(toProcess, GetParameterExprs<HLIL_SYSCALL>());
 		break;
 	case HLIL_TAILCALL:
 		toProcess.push(GetDestExpr<HLIL_TAILCALL>().exprIndex);
-		exprs = GetParameterExprs<HLIL_TAILCALL>();
-		for (auto i = exprs.rbegin(); i != exprs.rend(); ++i)
-			toProcess.push(i->exprIndex);
+		PushExprsInReverse(toProcess, GetParameterExprs<HLIL_TAILCALL>());
 		break;
 	case HLIL_CALL_SSA:
 		toProcess.push(GetDestExpr<HLIL_CALL_SSA>().exprIndex);
-		exprs = GetParameterExprs<HLIL_CALL_SSA>();
-		for (auto i = exprs.rbegin(); i != exprs.rend(); ++i)
-			toProcess.push(i->exprIndex);
+		PushExprsInReverse(toProcess, GetParameterExprs<HLIL_CALL_SSA>());
 		break;
 	case HLIL_SYSCALL_SSA:
-		exprs = GetParameterExprs<HLIL_SYSCALL_SSA>();
-		for (auto i = exprs.rbegin(); i != exprs.rend(); ++i)
-			toProcess.push(i->exprIndex);
+		PushExprsInReverse(toProcess, GetParameterExprs<HLIL_SYSCALL_SSA>());
 		break;
 	case HLIL_RET:
-		exprs = GetSourceExprs<HLIL_RET>();
-		for (auto i = exprs.rbegin(); i != exprs.rend(); ++i)
-			toProcess.push(i->exprIndex);
+		PushExprsInReverse(toProcess, GetSourceExprs<HLIL_RET>());
 		break;
 	case HLIL_DEREF:
 	case HLIL_ADDRESS_OF:
@@ -1388,14 +1376,10 @@ void HighLevelILInstruction::CollectSubExprs(stack<size_t>& toProcess) const
 		toProcess.push(AsTwoOperandWithCarry().GetLeftExpr().exprIndex);
 		break;
 	case HLIL_INTRINSIC:
-		exprs = GetParameterExprs<HLIL_INTRINSIC>();
-		for (auto i = exprs.rbegin(); i != exprs.rend(); ++i)
-			toProcess.push(i->exprIndex);
+		PushExprsInReverse(toProcess, GetParameterExprs<HLIL_INTRINSIC>());
 		break;
 	case HLIL_INTRINSIC_SSA:
-		exprs = GetParameterExprs<HLIL_INTRINSIC_SSA>();
-		for (auto i = exprs.rbegin(); i != exprs.rend(); ++i)
-			toProcess.push(i->exprIndex);
+		PushExprsInReverse(toProcess, GetParameterExprs<HLIL_INTRINSIC_SSA>());
 		break;
 	default:
 		break;

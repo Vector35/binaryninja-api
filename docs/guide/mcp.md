@@ -99,9 +99,36 @@ Addresses in tool output are formatted as hexadecimal strings so clients do not 
 
 ### Cancelling a Tool Call
 
-Clients that support MCP cancellation can cancel queued or running tool calls. Running tools stop at a safe checkpoint. A blocking operation may finish before the tool reaches its next checkpoint. Closing the input stream of the headless server signals cancellation of its outstanding calls as it shuts down.
+Clients that support MCP cancellation can remove queued tool calls and signal cancellation to running calls. Running tools can stop at a safe checkpoint. A blocking operation may finish before the tool reaches its next checkpoint. Closing the input stream of the headless server signals cancellation of its outstanding calls as it shuts down.
 
 Cancelling `bn_analysis_update_and_wait` ends the wait while analysis continues. Use `bn_analysis_abort` to explicitly stop analysis on the binary. Edits committed before cancellation remain applied.
+
+### Running Scripts
+
+Call `bn_scripting_provider_list` to see registered providers, their API names, and whether they support non-interactive scripts. Pass the provider's `apiName` and complete script text as `provider` and `source` to `bn_script_run`. For example, `{"provider":"python3","source":"print(bv.view_type)","binary":"<open binary handle>"}` prints the selected view type. Use the handle from `bn_binary_list`. Omit `binary` to run without a selected view.
+
+Each Python run starts in its own temporary module with fresh globals, including `binaryninja` and `bv`. The script's `__name__` is the temporary module name, so call entry points such as `main()` directly. Top-level functions and classes can be looked up by module name during the run.
+
+The response captures the script's foreground `stdout` and `stderr`, with a combined limit of 256 KiB and an `outputTruncated` flag. Exceptions that escape the submitted script produce a tool error with a traceback. Output and exceptions from workers or completion callbacks can go to the host log, even if the script has already returned. For executor work, `future.result()` propagates a stored task exception to the submitted script. Join or await workers that use the live view before returning. Scripts run without interactive input.
+
+The headless server offers both tools. Native and subprocess output written directly to the headless process streams goes to process stderr. The GUI server offers script execution when `ui.mcp.token` is configured and the client supplies that bearer token.
+
+#### Cancelling a Python Script
+
+Call the supplied `check_cancelled()` function between units of work. The following script lists functions in the supplied `binary`.
+
+```python
+def main():
+    for function in bv.functions:
+        check_cancelled()
+        print(function.name)
+
+main()
+```
+
+A checkpoint raises a `BaseException` subclass if the client has cancelled the request. Let ordinary `with` and `finally` cleanup run without calling the checkpoint again. If script code or a native callback swallows the cancellation exception, the cancellation flag stays set and the next checkpoint raises again.
+
+A queued call can be cancelled before it starts. Once a script is running, the server records cancellation promptly and discards the eventual result. The next tool call waits for the script to return. A blocking native call or a loop without checkpoints can therefore occupy the tool queue until it finishes. Edits completed before the script returns remain applied.
 
 ## GUI Server
 

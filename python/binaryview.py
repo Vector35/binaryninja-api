@@ -4285,7 +4285,15 @@ class BinaryView:
 
 	@property
 	def sections(self) -> Mapping[str, 'Section']:
-		"""Dictionary of sections (read-only)"""
+		"""
+		Dictionary mapping section names to :py:class:`Section` objects (read-only).
+		Iterating the dictionary yields names; use ``bv.sections.values()`` for
+		section objects or ``bv.sections.items()`` for name/object pairs.
+
+		:Example:
+
+			>>> [(section.name, hex(section.start), section.length) for section in bv.sections.values()]
+		"""
 		count = ctypes.c_ulonglong(0)
 		section_list = core.BNGetSections(self.handle, count)
 		assert section_list is not None, "core.BNGetSections returned None"

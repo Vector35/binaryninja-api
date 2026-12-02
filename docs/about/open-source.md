@@ -52,8 +52,6 @@ The previous tools are used to generate our documentation but are not distribute
     - [openssl] ([openssl license] - Apache 2.0)
     - [sentry-native] ([sentry-native license] - MIT)
     - [xz] ([xz license] - 0BSD) liblzma, linked into the bundled Python
-    - [llhttp] ([llhttp license] - MIT) HTTP parser used by the MCP server's HTTP transport
-    - [cppmcp] ([cppmcp license] - MIT) the MCP protocol dispatcher and transport shape are adapted from it
 
 * Other
     - [yasm] ([yasm license] - 2-clause BSD) used for assembling x86 and x64
@@ -262,10 +260,6 @@ Please note that we offer no support for running Binary Ninja with modified Qt l
 [sentry-native license]: https://github.com/getsentry/sentry-native/blob/master/LICENSE
 [xz]: https://github.com/tukaani-project/xz
 [xz license]: https://github.com/tukaani-project/xz/blob/v5.6.3/COPYING.0BSD
-[llhttp]: https://github.com/nodejs/llhttp
-[llhttp license]: https://github.com/nodejs/llhttp/blob/main/LICENSE
-[cppmcp]: https://github.com/LostSyscall/cppmcp
-[cppmcp license]: https://github.com/LostSyscall/cppmcp/blob/main/LICENSE
 [pygments]: https://github.com/pygments/pygments
 [pygments license]: https://github.com/pygments/pygments/blob/master/LICENSE
 [QCodeEditor]: https://github.com/luchko/QCodeEditor

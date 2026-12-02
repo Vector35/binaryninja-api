@@ -3,6 +3,7 @@
 
 Extra arguments are forwarded to `zensical build`.
 """
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -17,6 +18,9 @@ def main() -> int:
                              "-f", str(CONFIG)] + sys.argv[1:])
     if result.returncode != 0:
         return result.returncode
+
+    # Markdown links are rewritten to HTML, so offer a plain-text download too.
+    shutil.copyfile(DIR / "docs" / "files" / "SKILL.md", SITE_DIR / "files" / "SKILL.md.txt")
 
     return subprocess.run([sys.executable, str(DIR / "scripts" / "zensical_redirects.py"),
                            "--config", str(CONFIG), "--site-dir", str(SITE_DIR)]).returncode

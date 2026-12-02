@@ -601,10 +601,6 @@ The following settings are specific to Binary Views. To access these settings, y
 | | | enum: Display Error and Alert messages to log console.|`enum`|`ErrorLog`| | |
 | | | enum: Display Alert messages to log console.|`enum`|`AlertLog`| | |
 |ui.log|Word Wrap UI Log|Enable word wrapping in the UI log.|`boolean`|`False`|[`SettingsUserScope`]|<a id='ui.log.wordWrap'>ui.log.wordWrap</a>|
-|ui.mcp|MCP Server Enabled|Start the local Model Context Protocol server for exposing Binary Ninja file manager functionality.|`boolean`|`False`|[`SettingsUserScope`]|<a id='ui.mcp.enabled'>ui.mcp.enabled</a>|
-|ui.mcp|MCP Server Endpoint|HTTP endpoint path used by the Binary Ninja MCP server.|`string`|`/mcp`|[`SettingsUserScope`]|<a id='ui.mcp.endpoint'>ui.mcp.endpoint</a>|
-|ui.mcp|MCP Server Port|Port used by the Binary Ninja MCP HTTP server. Use 0 for an OS-assigned port.|`number`|`24642`|[`SettingsUserScope`]|<a id='ui.mcp.port'>ui.mcp.port</a>|
-|ui.mcp|MCP Server Bearer Token|Bearer token required by the Binary Ninja MCP HTTP server. Leave blank to disable HTTP Authorization.|`string`| |[`SettingsUserScope`]|<a id='ui.mcp.token'>ui.mcp.token</a>|
 |ui.newtab|New Tab Compact Mode|Display mode for files in Recent File list|`string`|`Normal`|[`SettingsUserScope`]|<a id='ui.newtab.compactMode'>ui.newtab.compactMode</a>|
 | | | enum: Show both basename and full path.|`enum`|`Normal`| | |
 | | | enum: Show only the basename|`enum`|`CompactBase`| | |

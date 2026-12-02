@@ -85,6 +85,19 @@ ScriptingInstance::ScriptingInstance(BNScriptingInstance* instance)
 }
 
 
+Ref<ScriptingProvider> ScriptingInstance::GetProvider() const
+{
+	auto provider = BNGetScriptingInstanceProvider(m_object);
+	return provider ? new CoreScriptingProvider(provider) : nullptr;
+}
+
+
+bool ScriptingInstance::SupportsBlockExecution() const
+{
+	return BNScriptingInstanceSupportsBlocks(m_object);
+}
+
+
 void ScriptingInstance::DestroyInstanceCallback(void* ctxt)
 {
 	ScriptingInstance* instance = (ScriptingInstance*)ctxt;

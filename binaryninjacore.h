@@ -37,14 +37,14 @@
 // Current ABI version for linking to the core. This is incremented any time
 // there are changes to the API that affect linking, including new functions,
 // new types, or modifications to existing functions or types.
-#define BN_CURRENT_CORE_ABI_VERSION 197
+#define BN_CURRENT_CORE_ABI_VERSION 198
 
 // Minimum ABI version that is supported for loading of plugins. Plugins that
 // are linked to an ABI version less than this will not be able to load and
 // will require rebuilding. The minimum version is increased when there are
 // incompatible changes that break binary compatibility, such as changes to
 // existing types or functions.
-#define BN_MINIMUM_CORE_ABI_VERSION 197
+#define BN_MINIMUM_CORE_ABI_VERSION 198
 
 #define BN_DEMANGLER_MSVC "MS"
 #define BN_DEMANGLER_GNU3 "GNU3"
@@ -347,9 +347,6 @@ extern "C"
 	typedef struct BNUndoAction BNUndoAction;
 	typedef struct BNUndoEntry BNUndoEntry;
 	typedef struct BNDemangler BNDemangler;
-	typedef struct BNMcpTool BNMcpTool;
-	typedef struct BNMcpToolCall BNMcpToolCall;
-	typedef struct BNMcpToolResult BNMcpToolResult;
 	typedef struct BNFirmwareNinja BNFirmwareNinja;
 	typedef struct BNFirmwareNinjaReferenceNode BNFirmwareNinjaReferenceNode;
 	typedef struct BNFirmwareNinjaRelationship BNFirmwareNinjaRelationship;
@@ -3466,6 +3463,24 @@ extern "C"
 		void (*inputReadyStateChanged)(void* ctxt, BNScriptingProviderInputReadyState state);
 	} BNScriptingOutputListener;
 
+	// Optional execution extension. Install before publishing the instance. Keeping
+	// this separate preserves the ABI of existing scripting providers.
+	typedef struct BNScriptingExecutionCallbacks
+	{
+		void* context;
+		BNScriptingProviderExecuteResult (*executeBlock)(void* ctxt, const char* source);
+		bool supportsCancellation;
+		bool supportsProgramInput;
+	} BNScriptingExecutionCallbacks;
+
+	// Notifications may arrive on provider threads. Callbacks must only schedule
+	// work, and must not call scripting APIs or unregister themselves.
+	typedef struct BNScriptingSessionListener
+	{
+		void* context;
+		void (*changed)(void* ctxt, uint64_t session);
+	} BNScriptingSessionListener;
+
 	typedef struct BNMainThreadCallbacks
 	{
 		void* context;
@@ -4109,46 +4124,6 @@ extern "C"
 			BNDemanglerResult* result);
 		void (*freeResult)(void* ctxt, BNDemanglerResult* result);
 	} BNDemanglerCallbacks;
-
-	BN_ENUM(uint8_t, BNMcpToolScope)
-	{
-		GlobalScope,
-		BinaryViewScope
-	};
-
-	BN_OPTIONS(uint32_t, BNMcpToolAnnotation)
-	{
-		ReadOnlyHint = 1,
-		DestructiveHint = 2,
-		IdempotentHint = 4,
-		OpenWorldHint = 8
-	};
-
-	typedef struct BNMcpToolDefinition
-	{
-		const char* name;
-		const char* title;
-		const char* description;
-		const char* inputSchema;
-		const char* outputSchema;
-		BNMcpToolScope scope;
-		uint32_t annotations;
-	} BNMcpToolDefinition;
-
-	typedef struct BNMcpToolCallbacks
-	{
-		void* context;
-		void (*invoke)(void* ctxt, BNMcpToolCall* call, const char* arguments, BNMcpToolResult* result);
-		void (*freeObject)(void* ctxt);
-	} BNMcpToolCallbacks;
-
-	typedef struct BNMcpToolCallCallbacks
-	{
-		void* context;
-		BNBinaryView* (*getBinaryView)(void* ctxt);
-		bool (*isCancelled)(void* ctxt);
-		void (*reportProgress)(void* ctxt, double progress, double total, const char* message);
-	} BNMcpToolCallCallbacks;
 
 	BN_ENUM(uint8_t, BNScopeType)
 	{
@@ -8860,6 +8835,47 @@ extern "C"
 	BINARYNINJACOREAPI bool BNScriptingInstanceCanCompleteArguments(BNScriptingInstance* instance, const char* text);
 	BINARYNINJACOREAPI char* BNScriptingInstanceCompleteArguments(BNScriptingInstance* instance, const char* text, uint64_t* argumentStart);
 	BINARYNINJACOREAPI void BNStopScriptingInstance(BNScriptingInstance* instance);
+	BINARYNINJACOREAPI void BNSetScriptingExecutionCallbacks(
+		BNScriptingInstance* instance, BNScriptingExecutionCallbacks* callbacks);
+	BINARYNINJACOREAPI bool BNScriptingInstanceSupportsBlocks(BNScriptingInstance* instance);
+	// JSON capability flags; null denotes an undeclared legacy capability.
+	BINARYNINJACOREAPI char* BNGetScriptingInstanceCapabilities(BNScriptingInstance* instance);
+	BINARYNINJACOREAPI BNScriptingProvider* BNGetScriptingInstanceProvider(BNScriptingInstance* instance);
+	BINARYNINJACOREAPI BNScriptingProviderExecuteResult BNExecuteScriptingBlock(
+		BNScriptingInstance* instance, const char* source);
+	// Providers report terminal completion independently of input-ready state.
+	BINARYNINJACOREAPI void BNNotifyScriptingExecutionComplete(
+		BNScriptingInstance* instance, bool success, bool cancelled);
+
+	// Core-owned sessions. Returned strings are JSON and must be freed with BNFreeString.
+	// Adopt is idempotent and retains a reference until termination or shutdown.
+	BINARYNINJACOREAPI uint64_t BNAdoptScriptingInstance(BNScriptingInstance* instance, const char* name);
+	BINARYNINJACOREAPI BNScriptingInstance* BNGetScriptingSessionInstance(uint64_t session);
+	BINARYNINJACOREAPI char* BNGetScriptingSessions(void);
+	BINARYNINJACOREAPI char* BNGetScriptingSessionEvents(uint64_t session, uint64_t after);
+	// Nonblocking execution-scoped status/output snapshot, including retention gaps.
+	BINARYNINJACOREAPI char* BNGetScriptingSessionExecutionResult(uint64_t session, uint64_t execution, uint64_t after);
+	BINARYNINJACOREAPI char* BNSubmitScriptingSession(
+		uint64_t session, const char* source, const char* mode, const char* origin, const char* requestId);
+	BINARYNINJACOREAPI bool BNTerminateScriptingSession(uint64_t session);
+	BINARYNINJACOREAPI uint64_t BNRegisterScriptingSessionListener(BNScriptingSessionListener* listener);
+	BINARYNINJACOREAPI void BNUnregisterScriptingSessionListener(uint64_t listener);
+
+	// One Rust server per core process. Stop preserves registrations and sessions.
+	BINARYNINJACOREAPI bool BNStartRemoteScriptingServer(uint16_t port);
+	BINARYNINJACOREAPI void BNStopRemoteScriptingServer(void);
+	BINARYNINJACOREAPI char* BNGetRemoteScriptingServerInfo(void);
+	BINARYNINJACOREAPI uint64_t BNRegisterRemoteScriptingInstance(BNScriptingInstance* instance);
+	BINARYNINJACOREAPI void BNUnregisterRemoteScriptingInstance(uint64_t session);
+	BINARYNINJACOREAPI bool BNIsScriptingInstanceRemote(uint64_t session);
+	// GUI adapters publish reference-counted snapshots; the core has no Qt dependency.
+	BINARYNINJACOREAPI uint64_t BNUpdateScriptingContext(uint64_t context, const char* name, BNBinaryView* view,
+		BNFunction* function, BNBasicBlock* block, uint64_t address, uint64_t selectionBegin, uint64_t selectionEnd,
+		bool active);
+	BINARYNINJACOREAPI void BNRemoveScriptingContext(uint64_t context);
+	BINARYNINJACOREAPI void BNReleaseScriptingContextsForView(BNBinaryView* view);
+	BINARYNINJACOREAPI bool BNBindScriptingSessionContext(uint64_t session, uint64_t context, bool follow);
+	BINARYNINJACOREAPI char* BNGetScriptingContexts(void);
 	BINARYNINJACOREAPI size_t BNFuzzyMatchSingle(const char* target, const char* query);
 	BINARYNINJACOREAPI size_t BNFuzzyMatchContextual(const char* target, const char* query);
 
@@ -8977,50 +8993,6 @@ extern "C"
 	BINARYNINJACOREAPI char* BNGetDemanglerName(const BNDemangler* demangler);
 	BINARYNINJACOREAPI bool BNPromoteDemangler(const BNDemangler* demangler);
 	BINARYNINJACOREAPI bool BNIsDemanglerMangledName(const BNDemangler* demangler, const char* name);
-
-	// MCP tools
-	BINARYNINJACOREAPI BNMcpTool* BNRegisterMcpTool(
-		const BNMcpToolDefinition* definition, const BNMcpToolCallbacks* callbacks);
-	BINARYNINJACOREAPI BNMcpTool* BNNewMcpToolReference(BNMcpTool* tool);
-	BINARYNINJACOREAPI void BNFreeMcpTool(BNMcpTool* tool);
-	BINARYNINJACOREAPI BNMcpTool** BNGetMcpToolList(size_t* count);
-	BINARYNINJACOREAPI void BNFreeMcpToolList(BNMcpTool** tools, size_t count);
-	BINARYNINJACOREAPI BNMcpTool* BNGetMcpToolByName(const char* name);
-	BINARYNINJACOREAPI char* BNGetMcpToolName(BNMcpTool* tool);
-	BINARYNINJACOREAPI char* BNGetMcpToolTitle(BNMcpTool* tool);
-	BINARYNINJACOREAPI char* BNGetMcpToolDescription(BNMcpTool* tool);
-	BINARYNINJACOREAPI char* BNGetMcpToolInputSchema(BNMcpTool* tool);
-	BINARYNINJACOREAPI char* BNGetMcpToolOutputSchema(BNMcpTool* tool);
-	BINARYNINJACOREAPI BNMcpToolScope BNGetMcpToolScope(BNMcpTool* tool);
-	BINARYNINJACOREAPI uint32_t BNGetMcpToolAnnotations(BNMcpTool* tool);
-
-	BINARYNINJACOREAPI BNMcpToolCall* BNNewMcpToolCallReference(BNMcpToolCall* call);
-	BINARYNINJACOREAPI void BNFreeMcpToolCall(BNMcpToolCall* call);
-	BINARYNINJACOREAPI BNBinaryView* BNGetMcpToolCallBinaryView(BNMcpToolCall* call);
-	BINARYNINJACOREAPI bool BNIsMcpToolCallCancelled(BNMcpToolCall* call);
-	BINARYNINJACOREAPI void BNReportMcpToolCallProgress(
-		BNMcpToolCall* call, double progress, double total, const char* message);
-	BINARYNINJACOREAPI bool BNParseMcpToolCallAddress(
-		BNMcpToolCall* call, const char* value, uint64_t* result, uint64_t here, char** errorMessage);
-	BINARYNINJACOREAPI bool BNParseMcpToolCallInteger(
-		BNMcpToolCall* call, const char* value, uint64_t* result, uint64_t here, char** errorMessage);
-
-	BINARYNINJACOREAPI BNMcpToolResult* BNNewMcpToolResultReference(BNMcpToolResult* result);
-	BINARYNINJACOREAPI void BNFreeMcpToolResult(BNMcpToolResult* result);
-	BINARYNINJACOREAPI void BNAddMcpToolResultText(BNMcpToolResult* result, const char* text);
-	BINARYNINJACOREAPI bool BNSetMcpToolResultStructuredContent(BNMcpToolResult* result, const char* json);
-	BINARYNINJACOREAPI void BNSetMcpToolResultError(
-		BNMcpToolResult* result, const char* code, const char* message, const char* detailsJson);
-	BINARYNINJACOREAPI void BNAddMcpToolResultWarning(BNMcpToolResult* result, const char* code, const char* message);
-
-	// MCP servers
-	BINARYNINJACOREAPI BNMcpTool* BNCreateMcpTool(
-		const BNMcpToolDefinition* definition, const BNMcpToolCallbacks* callbacks);
-	BINARYNINJACOREAPI BNMcpToolCall* BNCreateMcpToolCall(const BNMcpToolCallCallbacks* callbacks);
-	BINARYNINJACOREAPI BNMcpToolResult* BNCreateMcpToolResult(void);
-	BINARYNINJACOREAPI void BNInvokeMcpTool(
-		BNMcpTool* tool, BNMcpToolCall* call, const char* arguments, BNMcpToolResult* result);
-	BINARYNINJACOREAPI char* BNGetMcpToolResultJson(BNMcpToolResult* result);
 
 // Plugin repository APIs
 	BINARYNINJACOREAPI char** BNPluginGetApis(BNPlugin* p, size_t* count);

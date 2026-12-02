@@ -436,6 +436,19 @@ class LanguageRepresentationFunction:
 		if core is not None:
 			core.BNFreeLanguageRepresentationFunction(self.handle)
 
+	def __str__(self) -> str:
+		return "\n".join(str(line) for line in self.lines)
+
+	@property
+	def lines(self) -> List['function.DisassemblyTextLine']:
+		"""
+		Rendered lines for the entire function body (read-only).
+		An unavailable HLIL root produces an empty list. Use :py:meth:`get_linear_lines`
+		for custom disassembly settings or a selected expression.
+		"""
+		root = self.hlil.root
+		return self.get_linear_lines(root) if root is not None else []
+
 	def _external_ref_taken(self, ctxt):
 		try:
 			self.__class__._registered_instances.append(self)

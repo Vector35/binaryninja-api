@@ -33,6 +33,7 @@ import traceback
 from collections.abc import Callable
 from ctypes.util import find_library
 from pathlib import Path
+from types import CodeType
 from typing import Generator, Optional, List, Tuple, Dict, Any
 from typing import Type as TypeHintType
 
@@ -767,6 +768,32 @@ def bninspect(code_, globals_, locals_):
 class PythonScriptingInstance(ScriptingInstance):
 	_interpreter = threading.local()
 
+	class Console(code.InteractiveConsole):
+		"""Interactive semantics with an authoritative outcome for each execution."""
+
+		def __init__(self, locals):
+			super().__init__(locals)
+			self.reset_outcome()
+
+		def reset_outcome(self):
+			self.failed = False
+			self.cancelled = False
+
+		def record_failure(self, exception):
+			self.failed = True
+			self.cancelled = isinstance(exception, KeyboardInterrupt)
+
+		def showsyntaxerror(self, filename=None):
+			self.failed = True
+			super().showsyntaxerror(filename)
+
+		def runcode(self, compiled):
+			try:
+				exec(compiled, self.locals)
+			except BaseException as exc:
+				self.record_failure(exc)
+				self.showtraceback()
+
 	class InterpreterThread(threading.Thread):
 		def __init__(self, instance):
 			super(PythonScriptingInstance.InterpreterThread, self).__init__()
@@ -779,7 +806,7 @@ class PythonScriptingInstance(ScriptingInstance):
 			    blacklisted_vars, {"__name__": "__console__", "__doc__": None, "binaryninja": sys.modules[__name__]}
 			)
 			self.cached_locals = {}
-			self.interpreter = code.InteractiveConsole(self.locals)
+			self.interpreter = PythonScriptingInstance.Console(self.locals)
 			self.event = threading.Event()
 			self.daemon = True
 
@@ -811,7 +838,7 @@ class PythonScriptingInstance(ScriptingInstance):
 			self.locals.blacklist_enabled = True
 
 			self.exit = False
-			self.code = None
+			self.pending_execution = None
 			self.input = ""
 
 			self.completer = bncompleter.Completer(namespace=self.locals)
@@ -835,8 +862,8 @@ from binaryninja import *
 				elif self.locals.is_blacklisted_item(name):
 					self.locals.remove_blacklist_item(name)
 
-		def execute(self, _code):
-			self.code = _code
+		def execute(self, source, *, filename=None):
+			self.pending_execution = (source, filename)
 			self.event.set()
 
 		def add_input(self, data):
@@ -869,45 +896,68 @@ from binaryninja import *
 				self.event.clear()
 				if self.exit:
 					break
-				if self.code is not None:
-					self.instance.input_ready_state = ScriptingProviderInputReadyState.NotReadyForInput
-					_code = self.code
-					self.code = None
 
-					PythonScriptingInstance._interpreter.value = self
-					try:
-						try:
-							self.update_locals()
-						except Exception:
-							traceback.print_exc()
+				if self.pending_execution is None:
+					continue
 
-						if isinstance(_code, (lambda: 0).__code__.__class__):
-							self.interpreter.runcode(_code)
-							self.locals['__name__'] = '__console__'
-							del self.locals['__file__']
+				source, filename = self.pending_execution
+				self.pending_execution = None
+				self.run_execution(source, filename)
 
-						else:
-							# If a single-line command ends in ?, show docs as well
-							if _code[-2:] == b'?\n' and len(_code.split(b'\n')) < 3:
-								escaped_code = repr(_code[:-2])
-								self.interpreter.push(f'bninspect({escaped_code}, globals(), locals())\n')
-								# Strip ? from the evaluated input
-								_code = _code[:-2] + b'\n'
+		def run_execution(self, source, filename):
+			"""Own readiness, thread-local routing, and completion for one command."""
+			self.instance.input_ready_state = ScriptingProviderInputReadyState.NotReadyForInput
+			PythonScriptingInstance._interpreter.value = self
+			self.interpreter.reset_outcome()
+			previous_file_globals = None
 
-							for line in _code.split(b'\n'):
-								self.interpreter.push(line.decode("utf-8"))
+			try:
+				try:
+					self.update_locals()
+				except Exception:
+					traceback.print_exc()
 
-						self.apply_locals()
+				if filename is not None:
+					previous_file_globals = {key: self.locals[key] for key in ('__name__', '__file__') if key in self.locals}
+					self.locals.update(__name__='__main__', __file__=filename)
+				self.run_source(source)
+				self.apply_locals()
+				self.update_analysis()
+			except BaseException as exc:
+				self.interpreter.record_failure(exc)
+				traceback.print_exc()
+			finally:
+				if previous_file_globals is not None:
+					self.locals.pop('__name__', None)
+					self.locals.pop('__file__', None)
+					self.locals.update(previous_file_globals)
+				PythonScriptingInstance._interpreter.value = None
+				self.instance.input_ready_state = ScriptingProviderInputReadyState.ReadyForScriptExecution
+				core.BNNotifyScriptingExecutionComplete(
+					self.instance.handle, not self.interpreter.failed, self.interpreter.cancelled
+				)
 
-						if self.active_view is not None:
-							value, scope = Settings().get_bool_with_scope("python.updateAnalysisAfterCommand")
-							if scope == SettingsScope.SettingsInvalidScope or value:
-								self.active_view.update_analysis()
-					except Exception:
-						traceback.print_exc()
-					finally:
-						PythonScriptingInstance._interpreter.value = None
-						self.instance.input_ready_state = ScriptingProviderInputReadyState.ReadyForScriptExecution
+		def run_source(self, source):
+			if isinstance(source, CodeType):
+				self.interpreter.runcode(source)
+				return
+
+			# Interactive input retains console continuation and the ? help shortcut.
+			if source.endswith(b'?\n') and len(source.split(b'\n')) < 3:
+				escaped_code = repr(source[:-2])
+				self.interpreter.push(f'bninspect({escaped_code}, globals(), locals())\n')
+				source = source[:-2] + b'\n'
+
+			for line in source.split(b'\n'):
+				self.interpreter.push(line.decode("utf-8"))
+
+		def update_analysis(self):
+			if self.active_view is None:
+				return
+
+			value, scope = Settings().get_bool_with_scope("python.updateAnalysisAfterCommand")
+			if scope == SettingsScope.SettingsInvalidScope or value:
+				self.active_view.update_analysis()
 
 		def update_locals(self):
 			self.active_view = self.current_view
@@ -990,6 +1040,12 @@ from binaryninja import *
 
 	def __init__(self, provider):
 		super().__init__(provider)
+		self._execution_callbacks = core.BNScriptingExecutionCallbacks()
+		self._execution_callbacks.supportsCancellation = True
+		self._execution_callbacks.supportsProgramInput = True
+		self._execution_callbacks.executeBlock = self._execution_callbacks.executeBlock.__class__(self._execute_block)
+		core.BNSetScriptingExecutionCallbacks(self.handle, self._execution_callbacks)
+		redirect_stdio()
 		self.interpreter = PythonScriptingInstance.InterpreterThread(self)
 		self.interpreter.start()
 		self.queued_input = ""
@@ -1011,6 +1067,18 @@ from binaryninja import *
 				(os.environ.get('BN_DISABLE_CORE_DEBUGGER') is None):
 				from .debugger import DebuggerController
 				self.DebuggerController = DebuggerController
+
+	def _execute_block(self, ctxt, source):
+		try:
+			if self.input_ready_state != ScriptingProviderInputReadyState.ReadyForScriptExecution:
+				return ScriptingProviderExecuteResult.InvalidScriptInput
+			compiled = compile(source, '<remote-console>', 'exec')
+			self.input_ready_state = ScriptingProviderInputReadyState.NotReadyForInput
+			self.interpreter.execute(compiled)
+			return ScriptingProviderExecuteResult.SuccessfulScriptExecution
+		except Exception:
+			self.error(traceback.format_exc())
+			return ScriptingProviderExecuteResult.InvalidScriptInput
 
 	@abc.abstractmethod
 	def perform_stop(self):
@@ -1048,8 +1116,6 @@ from binaryninja import *
 	def perform_execute_script_input_from_filename(self, filename):
 		if isinstance(filename, bytes):
 			filename = filename.decode("utf-8")
-		if not os.path.exists(filename) and os.path.isfile(filename):
-			return ScriptingProviderExecuteResult.InvalidScriptInput  # TODO: maybe this isn't the best result to use?
 		try:
 			with open(filename, 'rb') as fp:
 				file_contents = fp.read()
@@ -1057,13 +1123,9 @@ from binaryninja import *
 			# File was not readable or something went horribly wrong
 			return ScriptingProviderExecuteResult.InvalidScriptInput
 
-		if len(file_contents) == 0:
-			return ScriptingProviderExecuteResult.SuccessfulScriptExecution
-
-		_code = code.compile_command(file_contents.decode('utf-8'), filename, 'exec')
-		self.interpreter.locals['__file__'] = filename
-		self.interpreter.locals['__name__'] = '__main__'
-		self.interpreter.execute(_code)
+		_code = compile(file_contents.decode('utf-8'), filename, 'exec')
+		self.input_ready_state = ScriptingProviderInputReadyState.NotReadyForInput
+		self.interpreter.execute(_code, filename=filename)
 
 		return ScriptingProviderExecuteResult.SuccessfulScriptExecution
 
@@ -1075,6 +1137,7 @@ from binaryninja import *
 				    ctypes.c_long(tid), ctypes.py_object(KeyboardInterrupt)
 				) != 1:
 					ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_long(tid), None)
+				self.interpreter.event.set()
 				break
 
 	@abc.abstractmethod
@@ -1113,10 +1176,6 @@ from binaryninja import *
 
 	@abc.abstractmethod
 	def perform_complete_input(self, text, state):
-		try:
-			self.interpreter.update_locals()
-		except Exception:
-			traceback.print_exc()
 		result = self.interpreter.completer.complete(text, state)
 		if result is None:
 			return ""
@@ -1124,18 +1183,10 @@ from binaryninja import *
 
 	@abc.abstractmethod
 	def perform_can_complete_arguments(self, text: str) -> bool:
-		try:
-			self.interpreter.update_locals()
-		except Exception:
-			traceback.print_exc()
 		return self.interpreter.completer.can_complete_arguments(text)
 
 	@abc.abstractmethod
 	def perform_complete_arguments(self, text: str) -> Tuple[Optional[str], int]:
-		try:
-			self.interpreter.update_locals()
-		except Exception:
-			traceback.print_exc()
 		result = self.interpreter.completer.complete_arguments(text)
 		if result[0] is None:
 			return None, 0
@@ -1537,9 +1588,12 @@ original_stderr = sys.stderr
 
 
 def redirect_stdio():
-	sys.stdin = _PythonScriptingInstanceInput(sys.stdin)
-	sys.stdout = _PythonScriptingInstanceOutput(sys.stdout, False)
-	sys.stderr = _PythonScriptingInstanceOutput(sys.stderr, True)
+	if not isinstance(sys.stdin, _PythonScriptingInstanceInput):
+		sys.stdin = _PythonScriptingInstanceInput(sys.stdin)
+	if not isinstance(sys.stdout, _PythonScriptingInstanceOutput):
+		sys.stdout = _PythonScriptingInstanceOutput(sys.stdout, False)
+	if not isinstance(sys.stderr, _PythonScriptingInstanceOutput):
+		sys.stderr = _PythonScriptingInstanceOutput(sys.stderr, True)
 	sys.excepthook = sys.__excepthook__
 
 

@@ -20736,6 +20736,9 @@ namespace BinaryNinja {
 		void InputReadyStateChanged(BNScriptingProviderInputReadyState state);
 		BNScriptingProviderInputReadyState GetInputReadyState();
 
+		Ref<ScriptingProvider> GetProvider() const;
+		bool SupportsBlockExecution() const;
+
 		void RegisterOutputListener(ScriptingOutputListener* listener);
 		void UnregisterOutputListener(ScriptingOutputListener* listener);
 

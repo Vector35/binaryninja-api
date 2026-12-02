@@ -18,7 +18,7 @@ nav = [
             "guide/index.md",
             { "Using Plugins" = "guide/plugins.md" },
             { "Settings" = "guide/settings.md" },
-            { "MCP Server" = "guide/mcp.md" },
+            { "Remote Scripting" = "guide/remote-scripting.md" },
             { "Projects" = "guide/projects.md" },
             { "Enterprise" = "guide/enterprise/index.md" },
             { "Troubleshooting" = "guide/troubleshooting.md" },
@@ -67,7 +67,6 @@ nav = [
         { "Cookbook" = "dev/cookbook.md" },
         { "Writing Plugins" = "dev/plugins.md" },
         { "Container Transforms" = "dev/containertransforms.md" },
-        { "Writing MCP Tools" = "dev/mcp-tools.md" },
         { "Automation" = "dev/batch.md" },
         { "Architecture / Platform" = [
             { "Part 1: Disassembly" = "dev/archplatform-disassembly.md" },

@@ -58,6 +58,27 @@ pub trait CustomScriptingProvider {
 }
 
 pub trait CustomScriptingInstance {
+    /// Opt into full blocks and authoritative execution-completion notifications.
+    fn supports_block_execution(&self) -> bool {
+        false
+    }
+
+    fn supports_cancellation(&self) -> bool {
+        false
+    }
+    fn supports_program_input(&self) -> bool {
+        false
+    }
+
+    /// Complete by calling `notify_execution_complete` after restoring input readiness.
+    fn execute_script_block(
+        &self,
+        _instance: &ScriptingInstance,
+        _source: &str,
+    ) -> ScriptingProviderExecuteResult {
+        ScriptingProviderExecuteResult::InvalidScriptInput
+    }
+
     fn execute_script_input(
         &self,
         instance: &ScriptingInstance,
@@ -138,7 +159,7 @@ pub struct ScriptingProvider {
 }
 
 impl ScriptingProvider {
-    pub(crate) unsafe fn from_raw(handle: *mut BNScriptingProvider) -> Self {
+    unsafe fn from_raw(handle: *mut BNScriptingProvider) -> Self {
         Self { handle }
     }
 
@@ -198,8 +219,14 @@ impl ScriptingProvider {
     }
 
     pub fn create_instance(&self) -> Ref<ScriptingInstance> {
+        self.try_create_instance()
+            .expect("Scripting provider failed to create an instance")
+    }
+
+    /// Create an instance, returning `None` if the provider cannot create one.
+    pub fn try_create_instance(&self) -> Option<Ref<ScriptingInstance>> {
         let instance = unsafe { BNCreateScriptingProviderInstance(self.handle) };
-        unsafe { ScriptingInstance::ref_from_raw(instance) }
+        (!instance.is_null()).then(|| unsafe { ScriptingInstance::ref_from_raw(instance) })
     }
 }
 
@@ -223,13 +250,29 @@ unsafe impl CoreArrayProviderInner for ScriptingProvider {
 }
 
 #[repr(transparent)]
+#[derive(PartialEq, Eq)]
 pub struct ScriptingInstance {
     handle: *mut BNScriptingInstance,
 }
 
 impl ScriptingInstance {
-    pub(crate) unsafe fn ref_from_raw(handle: *mut BNScriptingInstance) -> Ref<Self> {
-        Ref::new(Self { handle })
+    /// Borrow a core instance without acquiring a reference.
+    ///
+    /// # Safety
+    /// `handle` must be non-null and remain valid while the returned wrapper is used.
+    /// Call `to_owned` to retain the instance beyond the handle's lifetime.
+    pub unsafe fn from_raw(handle: *mut BNScriptingInstance) -> Self {
+        debug_assert!(!handle.is_null());
+        Self { handle }
+    }
+
+    /// Return the borrowed core handle. Ownership remains with this instance.
+    pub fn as_raw(&self) -> *mut BNScriptingInstance {
+        self.handle
+    }
+
+    unsafe fn ref_from_raw(handle: *mut BNScriptingInstance) -> Ref<Self> {
+        Ref::new(Self::from_raw(handle))
     }
 
     /// Create a core instance of the [`CustomScriptingInstance`].
@@ -265,7 +308,38 @@ impl ScriptingInstance {
         let handle = unsafe { BNInitScriptingInstance(provider.handle, &mut callbacks) };
         assert!(!handle.is_null(), "Handle should always be valid");
         leaked_context.core_instance = MaybeUninit::new(Self { handle });
+        if leaked_context.instance.supports_block_execution() {
+            let mut execution = BNScriptingExecutionCallbacks {
+                context: leaked_context as *mut _ as *mut c_void,
+                executeBlock: Some(cb_execute_script_block::<C>),
+                supportsCancellation: leaked_context.instance.supports_cancellation(),
+                supportsProgramInput: leaked_context.instance.supports_program_input(),
+            };
+            unsafe {
+                BNSetScriptingExecutionCallbacks(handle, &mut execution);
+            }
+        }
         unsafe { ScriptingInstance::ref_from_raw(handle) }
+    }
+
+    pub fn supports_block_execution(&self) -> bool {
+        unsafe { BNScriptingInstanceSupportsBlocks(self.handle) }
+    }
+
+    /// Return the provider's execution capabilities as a JSON object.
+    pub fn capabilities_json(&self) -> String {
+        unsafe { BnString::into_string(BNGetScriptingInstanceCapabilities(self.handle)) }
+    }
+
+    pub fn execute_script_block(&self, source: &str) -> ScriptingProviderExecuteResult {
+        let source = source.to_cstr();
+        unsafe { BNExecuteScriptingBlock(self.handle, source.as_ptr()) }
+    }
+
+    pub fn notify_execution_complete(&self, success: bool, cancelled: bool) {
+        unsafe {
+            BNNotifyScriptingExecutionComplete(self.handle, success, cancelled);
+        }
     }
 
     /// Notifies the active scripting instance listeners of output, typically called in [`ScriptingInstance::execute_script_input`].
@@ -364,12 +438,24 @@ impl ScriptingInstance {
         unsafe { BNSetScriptingInstanceCurrentBinaryView(self.handle, view.handle) }
     }
 
+    pub fn clear_current_binary_view(&self) {
+        unsafe { BNSetScriptingInstanceCurrentBinaryView(self.handle, std::ptr::null_mut()) }
+    }
+
     pub fn set_current_function(&self, view: &Function) {
         unsafe { BNSetScriptingInstanceCurrentFunction(self.handle, view.handle) }
     }
 
+    pub fn clear_current_function(&self) {
+        unsafe { BNSetScriptingInstanceCurrentFunction(self.handle, std::ptr::null_mut()) }
+    }
+
     pub fn set_current_basic_block(&self, view: &BasicBlock<NativeBlock>) {
         unsafe { BNSetScriptingInstanceCurrentBasicBlock(self.handle, view.handle) }
+    }
+
+    pub fn clear_current_basic_block(&self) {
+        unsafe { BNSetScriptingInstanceCurrentBasicBlock(self.handle, std::ptr::null_mut()) }
     }
 
     pub fn set_current_address(&self, address: u64) {
@@ -515,6 +601,20 @@ unsafe extern "C" fn cb_install_modules<S: CustomScriptingProvider>(
 
 unsafe extern "C" fn cb_destroy_instance<S: CustomScriptingInstance>(ctxt: *mut c_void) {
     let _ = Box::from_raw(ctxt as *mut CustomScriptingInstanceContext<S>);
+}
+
+unsafe extern "C" fn cb_execute_script_block<S: CustomScriptingInstance>(
+    ctxt: *mut c_void,
+    source: *const c_char,
+) -> BNScriptingProviderExecuteResult {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let ctxt = &*(ctxt as *const CustomScriptingInstanceContext<S>);
+        ctxt.instance.execute_script_block(
+            ctxt.core_instance.assume_init_ref(),
+            &CStr::from_ptr(source).to_string_lossy(),
+        )
+    }))
+    .unwrap_or(BNScriptingProviderExecuteResult::InvalidScriptInput)
 }
 
 unsafe extern "C" fn cb_execute_script_input<S: CustomScriptingInstance>(

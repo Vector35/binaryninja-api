@@ -1184,6 +1184,12 @@ class Function:
 
 	@property
 	def pseudo_c(self) -> Optional['languagerepresentation.LanguageRepresentationFunction']:
+		"""
+		Pseudo C representation, or None when unavailable (read-only).
+
+		Use ``str(func.pseudo_c)`` for rendered text or ``func.pseudo_c.lines``
+		for individual :py:class:`DisassemblyTextLine` objects.
+		"""
 		return self.language_representation("Pseudo C")
 
 	@property

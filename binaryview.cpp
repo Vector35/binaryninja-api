@@ -2264,6 +2264,17 @@ void BinaryView::UpdateAnalysisAndWait()
 }
 
 
+bool BinaryView::UpdateAnalysisAndWaitWithCancel(std::function<bool()> isCancelled)
+{
+	if (!isCancelled)
+		return BNUpdateAnalysisAndWaitWithCancel(m_object, nullptr, nullptr);
+
+	return BNUpdateAnalysisAndWaitWithCancel(m_object, &isCancelled, [](void* ctxt) {
+		return (*static_cast<std::function<bool()>*>(ctxt))();
+	});
+}
+
+
 void BinaryView::UpdateAnalysis()
 {
 	BNUpdateAnalysis(m_object);

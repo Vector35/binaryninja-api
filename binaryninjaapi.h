@@ -6482,6 +6482,17 @@ namespace BinaryNinja {
 		*/
 		void UpdateAnalysisAndWait();
 
+		/*! Starts an analysis update and waits for either completion or cancellation of the wait.
+
+		    Cancellation leaves the scheduled analysis running. The predicate is called on the waiting thread
+		    and is only used while this method is running.
+
+		    \param isCancelled Returns true when the caller wants to stop waiting. An empty predicate waits
+		        as in \c UpdateAnalysisAndWait.
+		    \return False if the predicate cancelled the wait, otherwise true.
+		*/
+		bool UpdateAnalysisAndWaitWithCancel(std::function<bool()> isCancelled);
+
 		/*! asynchronously starts the analysis running and returns immediately.
 
 			Analysis of BinaryViews does not occur automatically, the user must start analysis by calling either

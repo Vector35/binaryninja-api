@@ -1759,9 +1759,16 @@ const char* GetMnemonic(const Instruction* instruction)
 		case PPC_ID_SPE_EFSCTUI: return "efsctui";
 		case PPC_ID_SPE_EFSCTUIZ: return "efsctuiz";
 		case PPC_ID_SPE_EFSDIV: return "efsdiv";
+		case PPC_ID_SPE_EFSMADD: return "efsmadd";
+		case PPC_ID_SPE_EFSMAX: return "efsmax";
+		case PPC_ID_SPE_EFSMIN: return "efsmin";
+		case PPC_ID_SPE_EFSMSUB: return "efsmsub";
 		case PPC_ID_SPE_EFSMUL: return "efsmul";
 		case PPC_ID_SPE_EFSNABS: return "efsnabs";
 		case PPC_ID_SPE_EFSNEG: return "efsneg";
+		case PPC_ID_SPE_EFSNMADD: return "efsnmadd";
+		case PPC_ID_SPE_EFSNMSUB: return "efsnmsub";
+		case PPC_ID_SPE_EFSSQRT: return "efssqrt";
 		case PPC_ID_SPE_EFSSUB: return "efssub";
 		case PPC_ID_SPE_EFSTSTEQ: return "efststeq";
 		case PPC_ID_SPE_EFSTSTGT: return "efststgt";

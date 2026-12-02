@@ -318,6 +318,7 @@ The following settings are specific to Binary Views. To access these settings, y
 |corePlugins|Snippets UI|Enables the built-in Snippets UI Plugin. |`boolean`|`True`|[`SettingsUserScope`]|<a id='corePlugins.snippets'>corePlugins.snippets</a>|
 |corePlugins|Stack Render Layer Plugin|Enable the built-in Stack Render Layer plugin.|`boolean`|`True`|[`SettingsUserScope`]|<a id='corePlugins.stackRenderLayer'>corePlugins.stackRenderLayer</a>|
 |corePlugins|SVD Plugin|Enable the built-in SVD plugin.|`boolean`|`True`|[`SettingsUserScope`]|<a id='corePlugins.svd'>corePlugins.svd</a>|
+|corePlugins|Transforms Plugin|Enable the built-in Transforms plugin.|`boolean`|`True`|[`SettingsUserScope`]|<a id='corePlugins.transforms'>corePlugins.transforms</a>|
 |corePlugins|Triage Plugin|Enable the built-in triage plugin.|`boolean`|`True`|[`SettingsUserScope`]|<a id='corePlugins.triage'>corePlugins.triage</a>|
 |corePlugins|Type Archive Inspector (Debug)|Enable the built-in Type Archive Inspector plugin. Be aware this is a debug feature and may not be well-behaved.|`boolean`|`False`|[`SettingsUserScope`]|<a id='corePlugins.typeArchiveViewer'>corePlugins.typeArchiveViewer</a>|
 |corePlugins|WARP Plugin|Enable the built-in WARP plugin.|`boolean`|`True`|[`SettingsUserScope`]|<a id='corePlugins.warp'>corePlugins.warp</a>|

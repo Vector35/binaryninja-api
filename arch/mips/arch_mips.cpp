@@ -1850,7 +1850,10 @@ public:
 	virtual bool InvertBranch(uint8_t* data, uint64_t addr, size_t len) override
 	{
 		(void)addr;
-		(void)len;
+
+		if (len < sizeof(uint32_t))
+			return false;
+
 		uint32_t *value = (uint32_t*)data;
 
 		uint32_t instValue = *value;
@@ -3991,7 +3994,7 @@ public:
 		auto swap = [&arch](uint32_t x) { return (arch->GetEndianness() == LittleEndian) ? x : bswap32(x); };
 		auto swap64 = [&arch](uint64_t x) { return (arch->GetEndianness() == LittleEndian) ? x : bswap64(x); };
 		uint32_t inst = swap(dest32[0]);
-		uint64_t inst64 = swap64(dest64[0]);
+		uint64_t inst64 = (len >= sizeof(uint64_t)) ? swap64(dest64[0]) : 0;
 
 		switch (info.nativeType)
 		{
@@ -4000,21 +4003,29 @@ public:
 			dest32[0] = swap((uint32_t)target);
 			break;
 		case R_MIPS64_COPY:
+			if (len < 8)
+				return false;
 			dest64[0] = swap64(target);
 			break;
 		case R_MIPS_32:
 			dest32[0] = swap((uint32_t)(inst + target));
 			break;
 		case R_MIPS_64:
+			if (len < 8)
+				return false;
 			dest64[0] = swap64(inst64 + target);
 			break;
 		case R_MIPS_HIGHEST:
 		{
+			if (len < 8)
+				return false;
 			dest64[0] = swap64(inst64 & 0xffff0000ffffffff) | (((target + 0x800080008000) >> 16) & 0xffff00000000 );
 			break;
 		}
 		case R_MIPS_HIGHER:
 		{
+			if (len < 8)
+				return false;
 			dest64[0] = swap64(inst64 & 0xffff0000ffffffff) | (((target + 0x80008000)) & 0xffff00000000 );
 			break;
 		}
@@ -4093,6 +4104,8 @@ public:
 		{
 			uint64_t originalValue = inst64;
 			uint64_t displacement = target;
+			if (len < 8)
+				return false;
 			dest64[0] = swap64(originalValue + displacement);
 			break;
 		}

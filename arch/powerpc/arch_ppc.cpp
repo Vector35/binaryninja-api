@@ -454,13 +454,17 @@ class PowerpcArchitecture: public Architecture
 				break;
 
 			case PPC_ID_VLE_SE_BLRx:
-				if (!instruction.flags.lk && (bo & 0x14) == 0x14)
+				if (!instruction.flags.lk)
 					result.AddBranch(FunctionReturn);
 				break;
 
 			case PPC_ID_BCCTRx:
-			case PPC_ID_VLE_SE_BCTRx:
 				if (!instruction.flags.lk && (bo & 0x14) == 0x14)
+					result.AddBranch(UnresolvedBranch);
+				break;
+
+			case PPC_ID_VLE_SE_BCTRx:
+				if (!instruction.flags.lk)
 					result.AddBranch(UnresolvedBranch);
 				break;
 
@@ -703,8 +707,17 @@ class PowerpcArchitecture: public Architecture
 		}
 	}
 
+	static bool IsScalarEFSIntrinsic(uint32_t intrinsic)
+	{
+		return (intrinsic >= PPC_INTRIN_EFSADD && intrinsic < PPC_INTRIN_EFS_END)
+			|| (intrinsic >= PPC_INTRIN_EFSCFSF && intrinsic <= PPC_INTRIN_EFSCTUF);
+	}
+
 	virtual string GetIntrinsicName(uint32_t intrinsic) override
 	{
+		if ((IsScalarEFSIntrinsic(intrinsic) || intrinsic == PPC_INTRIN_MTSPEFSCR)
+			&& !(decodeFlags & DECODE_FLAGS_SPE))
+			return "";
 		switch (intrinsic)
 		{
 		case PPC_INTRIN_CNTLZW:
@@ -822,6 +835,37 @@ class PowerpcArchitecture: public Architecture
 		case PPC_INTRIN_MFFSCRN: return "__mffscrn";
 		case PPC_INTRIN_MFFSCRNI: return "__mffscrni";
 		case PPC_INTRIN_MFFSL: return "__mffsl";
+		case PPC_INTRIN_EFSADD: return "__efsadd";
+		case PPC_INTRIN_EFSSUB: return "__efssub";
+		case PPC_INTRIN_EFSMUL: return "__efsmul";
+		case PPC_INTRIN_EFSDIV: return "__efsdiv";
+		case PPC_INTRIN_EFSMADD: return "__efsmadd";
+		case PPC_INTRIN_EFSMSUB: return "__efsmsub";
+		case PPC_INTRIN_EFSNMADD: return "__efsnmadd";
+		case PPC_INTRIN_EFSNMSUB: return "__efsnmsub";
+		case PPC_INTRIN_EFSMAX: return "__efsmax";
+		case PPC_INTRIN_EFSMIN: return "__efsmin";
+		case PPC_INTRIN_EFSSQRT: return "__efssqrt";
+		case PPC_INTRIN_EFSCFSI: return "__efscfsi";
+		case PPC_INTRIN_EFSCFUI: return "__efscfui";
+		case PPC_INTRIN_EFSCTSI: return "__efsctsi";
+		case PPC_INTRIN_EFSCTSIZ: return "__efsctsiz";
+		case PPC_INTRIN_EFSCTUI: return "__efsctui";
+		case PPC_INTRIN_EFSCTUIZ: return "__efsctuiz";
+		case PPC_INTRIN_EFSCMPEQ: return "__efscmpeq";
+		case PPC_INTRIN_EFSCMPGT: return "__efscmpgt";
+		case PPC_INTRIN_EFSCMPLT: return "__efscmplt";
+		case PPC_INTRIN_EFSTSTEQ: return "__efststeq";
+		case PPC_INTRIN_EFSTSTGT: return "__efststgt";
+		case PPC_INTRIN_EFSTSTLT: return "__efststlt";
+		case PPC_INTRIN_EFSABS: return "__efsabs";
+		case PPC_INTRIN_EFSNABS: return "__efsnabs";
+		case PPC_INTRIN_EFSNEG: return "__efsneg";
+		case PPC_INTRIN_MTSPEFSCR: return "__mtspefscr";
+		case PPC_INTRIN_EFSCFSF: return "__efscfsf";
+		case PPC_INTRIN_EFSCFUF: return "__efscfuf";
+		case PPC_INTRIN_EFSCTSF: return "__efsctsf";
+		case PPC_INTRIN_EFSCTUF: return "__efsctuf";
 		default:
 			if ((decodeFlags & DECODE_FLAGS_PS))
 			{
@@ -838,6 +882,14 @@ class PowerpcArchitecture: public Architecture
 		std::vector<uint32_t> result{PPC_INTRIN_COPY_STRING_WORDS};
 		for (uint32_t id = PPC_INTRIN_SET_RESERVATION; id < PPC_INTRIN_ADDITIONAL_END; id++)
 			result.push_back(id);
+		if (decodeFlags & DECODE_FLAGS_SPE)
+		{
+			for (uint32_t id = PPC_INTRIN_EFSADD; id < PPC_INTRIN_EFS_END; id++)
+				result.push_back(id);
+			result.push_back(PPC_INTRIN_MTSPEFSCR);
+			for (uint32_t id = PPC_INTRIN_EFSCFSF; id <= PPC_INTRIN_EFSCTUF; id++)
+				result.push_back(id);
+		}
 
 		// Double check someone didn't insert a new intrinsic at the beginning of our enum since we rely
 		// on it to fill the next array.
@@ -846,6 +898,9 @@ class PowerpcArchitecture: public Architecture
 		static_assert(PPC_INTRIN_FRSP == 1 && PPC_PS_INTRIN_QUANTIZE == 3
 			&& PPC_PS_INTRIN_DEQUANTIZE == 4 && PPC_INTRIN_COPY_STRING_WORDS == 6,
 			"Existing PowerPC intrinsic IDs must not change.");
+		static_assert(PPC_INTRIN_ADDITIONAL_END == 86 && PPC_INTRIN_EFSADD == 87
+			&& PPC_INTRIN_EFSNEG == 112 && PPC_INTRIN_EFS_END == 113 && PPC_INTRIN_MTSPEFSCR == 114,
+			"Existing scalar EFS intrinsic and sentinel IDs must not change.");
 
 		// Normal intrinsics.
 		for (uint32_t id = PPC_INTRIN_CNTLZW; id < PPCIntrinsic::PPC_INTRIN_END; id++) {
@@ -878,6 +933,45 @@ class PowerpcArchitecture: public Architecture
 
 	virtual vector<NameAndType> GetIntrinsicInputs(uint32_t intrinsic) override
 	{
+		if (intrinsic == PPC_INTRIN_MTSPEFSCR)
+		{
+			if (!(decodeFlags & DECODE_FLAGS_SPE))
+				return {};
+			// Supported mode and reserved/read-only bits can normalize writes
+			// differently across SPE implementations. Do not assume a fixed mask.
+			return {NameAndType("old_spefscr", Type::IntegerType(4, false)),
+				NameAndType("value", Type::IntegerType(4, false))};
+		}
+		if (IsScalarEFSIntrinsic(intrinsic))
+		{
+			if (!(decodeFlags & DECODE_FLAGS_SPE))
+				return {};
+			if (intrinsic >= PPC_INTRIN_EFSCMPEQ && intrinsic <= PPC_INTRIN_EFSTSTLT)
+			{
+				// Enabled compare exceptions can suppress the whole CR write.
+				// Normal completion leaves non-predicate bits undefined.
+				return {NameAndType("left", Type::IntegerType(4, false)),
+					NameAndType("right", Type::IntegerType(4, false)),
+					NameAndType("old_cr_lt", Type::BoolType()),
+					NameAndType("old_cr_gt", Type::BoolType()),
+					NameAndType("old_cr_eq", Type::BoolType()),
+					NameAndType("old_cr_so", Type::BoolType()),
+					NameAndType("spefscr", Type::IntegerType(4, false))};
+			}
+			vector<NameAndType> inputs;
+			if (intrinsic <= PPC_INTRIN_EFSMIN)
+			{
+				inputs.emplace_back("left", Type::IntegerType(4, false));
+				inputs.emplace_back("right", Type::IntegerType(4, false));
+			}
+			else
+				inputs.emplace_back("source", Type::IntegerType(4, false));
+			// Enabled exceptions can suppress writeback. MAC operations also
+			// consume old_dest as their accumulator without a duplicate input.
+			inputs.emplace_back("old_dest", Type::IntegerType(4, false));
+			inputs.emplace_back("spefscr", Type::IntegerType(4, false));
+			return inputs;
+		}
 		if (intrinsic >= PPC_INTRIN_FSQRT && intrinsic <= PPC_INTRIN_FCFIDUS)
 			return {NameAndType("value", Type::IntegerType(8, false)),
 				NameAndType("fpscr", Type::IntegerType(8, false))};
@@ -993,6 +1087,21 @@ class PowerpcArchitecture: public Architecture
 
 	virtual vector<Confidence<Ref<Type>>> GetIntrinsicOutputs(uint32_t intrinsic) override
 	{
+		if (intrinsic == PPC_INTRIN_MTSPEFSCR)
+		{
+			if (!(decodeFlags & DECODE_FLAGS_SPE))
+				return {};
+			return {Type::IntegerType(4, false)};
+		}
+		if (IsScalarEFSIntrinsic(intrinsic))
+		{
+			if (!(decodeFlags & DECODE_FLAGS_SPE))
+				return {};
+			if (intrinsic >= PPC_INTRIN_EFSCMPEQ && intrinsic <= PPC_INTRIN_EFSTSTLT)
+				return {Type::BoolType(), Type::BoolType(), Type::BoolType(), Type::BoolType(),
+					Type::IntegerType(4, false)};
+			return {Type::IntegerType(4, false), Type::IntegerType(4, false)};
+		}
 		if ((intrinsic >= PPC_INTRIN_FSQRT && intrinsic <= PPC_INTRIN_FCFIDUS)
 			|| (intrinsic >= PPC_INTRIN_FADD && intrinsic <= PPC_INTRIN_FRSQRTES))
 			return {Type::IntegerType(8, false), Type::IntegerType(8, false)};
@@ -1076,7 +1185,7 @@ class PowerpcArchitecture: public Architecture
 			}
 		}
 
-		return GetLowLevelILForPPCInstruction(this, il, &instruction, addr);
+		return GetLowLevelILForPPCInstruction(this, il, &instruction, addr, (decodeFlags & DECODE_FLAGS_SPE) != 0);
 	}
 
 	virtual size_t GetFlagWriteLowLevelIL(BNLowLevelILOperation op, size_t size, uint32_t flagWriteType,
@@ -1238,6 +1347,8 @@ class PowerpcArchitecture: public Architecture
 
 	virtual string GetRegisterName(uint32_t regId) override
 	{
+		if (regId == PPC_REG_SPEFSCR && !(decodeFlags & DECODE_FLAGS_SPE))
+			return "";
 		const char *result = PowerPCRegisterName(regId);
 
 		if (result == NULL)
@@ -1569,7 +1680,7 @@ class PowerpcArchitecture: public Architecture
 		{
 			flag_out = IL_FLAGCLASS_CR0_S + (writeType - IL_FLAGWRITE_CR0_S);
 		}
-		
+
 		return flag_out;
 	}
 
@@ -1655,7 +1766,7 @@ class PowerpcArchitecture: public Architecture
 	virtual std::map<uint32_t, BNLowLevelILFlagCondition> GetFlagConditionsForSemanticFlagGroup(uint32_t semGroup) override
 	{
 		// MYLOG("%s() semgroup:%d", __func__, semGroup);
-		
+
 		uint32_t flagClassBase = IL_FLAGCLASS_CR0_S + ((semGroup / 10) * PPC_SUF_SZ);
 		uint32_t groupType = semGroup % 10;
 
@@ -1825,7 +1936,7 @@ class PowerpcArchitecture: public Architecture
 	{
 		// MYLOG("%s()\n", __func__);
 
-		return vector<uint32_t>{
+		vector<uint32_t> result = {
 			PPC_REG_GPR0,   PPC_REG_GPR1,   PPC_REG_GPR2,   PPC_REG_GPR3,
 			PPC_REG_GPR4,   PPC_REG_GPR5,   PPC_REG_GPR6,   PPC_REG_GPR7,
 			PPC_REG_GPR8,   PPC_REG_GPR9,   PPC_REG_GPR10,  PPC_REG_GPR11,
@@ -1836,6 +1947,9 @@ class PowerpcArchitecture: public Architecture
 			PPC_REG_GPR28,  PPC_REG_GPR29,  PPC_REG_GPR30,  PPC_REG_GPR31,
 			PPC_REG_FPSCR, PPC_REG_MSR
 		};
+		if (decodeFlags & DECODE_FLAGS_SPE)
+			result.push_back(PPC_REG_SPEFSCR);
+		return result;
 	}
 
 	#define PPC_REG_CC (PPC_REG_ENDING + 1)
@@ -1917,6 +2031,8 @@ class PowerpcArchitecture: public Architecture
 		{
 			result.insert(result.end(), gqrarray.begin(), gqrarray.end());
 		}
+		if (decodeFlags & DECODE_FLAGS_SPE)
+			result.push_back(PPC_REG_SPEFSCR);
 
 		return result;
 	}
@@ -1975,6 +2091,8 @@ class PowerpcArchitecture: public Architecture
 			case PPC_REG_XER: return RegisterInfo(PPC_REG_XER, 0, 4);
 			case PPC_REG_FPSCR: return RegisterInfo(PPC_REG_FPSCR, 0, 8);
 			case PPC_REG_MSR: return RegisterInfo(PPC_REG_MSR, 0, addressSize);
+			case PPC_REG_SPEFSCR:
+				return (decodeFlags & DECODE_FLAGS_SPE) ? RegisterInfo(PPC_REG_SPEFSCR, 0, 4) : RegisterInfo(0, 0, 0);
 			case PPC_REG_LR: return RegisterInfo(PPC_REG_LR, 0, addressSize);
 			case PPC_REG_CTR: return RegisterInfo(PPC_REG_CTR, 0, addressSize);
 			case PPC_REG_RM: return RegisterInfo(PPC_REG_RM, 0, addressSize);
@@ -2278,8 +2396,10 @@ class PowerpcArchitecture: public Architecture
 	{
 		(void)data;
 		(void)addr;
-		(void)len;
 		MYLOG("%s()\n", __func__);
+
+		if (len < sizeof(uint32_t))
+			return false;
 
 		uint32_t iw = *(uint32_t *)data;
 		if(endian == BigEndian)
@@ -2336,8 +2456,10 @@ class PowerpcArchitecture: public Architecture
 	{
 		MYLOG("%s()\n", __func__);
 
-		(void)len;
 		(void)addr;
+
+		if (len < sizeof(uint32_t))
+			return false;
 
 		uint32_t iwAfter = 0;
 		uint32_t iwBefore = *(uint32_t *)data;
@@ -2416,9 +2538,11 @@ class PowerpcArchitecture: public Architecture
 	{
 		(void)data;
 		(void)addr;
-		(void)len;
 		(void)value;
 		MYLOG("%s()\n", __func__);
+
+		if (len < sizeof(uint32_t))
+			return false;
 
 		if(value > 0x4000)
 			return false;
@@ -2575,8 +2699,11 @@ class PpcImportedFunctionRecognizer: public FunctionRecognizer
 
 class PpcSvr4CallingConvention: public CallingConvention
 {
+	bool m_speEnabled;
+
 public:
-	PpcSvr4CallingConvention(Architecture* arch): CallingConvention(arch, "svr4")
+	PpcSvr4CallingConvention(Architecture* arch, bool speEnabled = false):
+		CallingConvention(arch, "svr4"), m_speEnabled(speEnabled)
 	{
 	}
 
@@ -2678,7 +2805,7 @@ public:
 
 	virtual vector<uint32_t> GetCallerSavedRegisters() override
 	{
-		return vector<uint32_t>{
+		vector<uint32_t> result = {
 			PPC_REG_GPR0, PPC_REG_GPR2, PPC_REG_GPR3, PPC_REG_GPR4,
 			PPC_REG_GPR5, PPC_REG_GPR6, PPC_REG_GPR7, PPC_REG_GPR8,
 			PPC_REG_GPR9, PPC_REG_GPR10, PPC_REG_GPR12,
@@ -2693,6 +2820,11 @@ public:
 			// clobber the whole register until those are modeled separately.
 			PPC_REG_FPSCR, PPC_REG_XER, PPC_REG_LR, PPC_REG_CTR,
 		};
+		// Conservatively clobber the whole SPE status/control register at calls
+		// until its preserved control fields are modeled separately.
+		if (m_speEnabled)
+			result.push_back(PPC_REG_SPEFSCR);
+		return result;
 	}
 
 
@@ -3069,7 +3201,7 @@ extern "C"
 		Architecture* ppc = new PowerpcArchitecture("ppc", BigEndian);
 		Architecture::Register(ppc);
 
-		Architecture* ppcvle = new PowerpcArchitecture("ppcvle", BigEndian, 4, DECODE_FLAGS_VLE);
+		Architecture* ppcvle = new PowerpcArchitecture("ppcvle", BigEndian, 4, DECODE_FLAGS_VLE | DECODE_FLAGS_SPE);
 		Architecture::Register(ppcvle);
 
 		Architecture* ppc_qpx = new PowerpcArchitecture("ppc_qpx", BigEndian, 4, DECODE_FLAGS_QPX);
@@ -3095,16 +3227,19 @@ extern "C"
 		conv = new PpcSvr4CallingConvention(ppc);
 		ppc->RegisterCallingConvention(conv);
 		ppc->SetDefaultCallingConvention(conv);
-		ppcvle->RegisterCallingConvention(conv);
-		ppcvle->SetDefaultCallingConvention(conv);
 		ppc_qpx->RegisterCallingConvention(conv);
 		ppc_qpx->SetDefaultCallingConvention(conv);
-		ppc_spe->RegisterCallingConvention(conv);
-		ppc_spe->SetDefaultCallingConvention(conv);
 		ppc_ps->RegisterCallingConvention(conv);
 		ppc_ps->SetDefaultCallingConvention(conv);
 		ppc64->RegisterCallingConvention(conv);
 		ppc64->SetDefaultCallingConvention(conv);
+
+		conv = new PpcSvr4CallingConvention(ppcvle, true);
+		ppcvle->RegisterCallingConvention(conv);
+		ppcvle->SetDefaultCallingConvention(conv);
+		conv = new PpcSvr4CallingConvention(ppc_spe, true);
+		ppc_spe->RegisterCallingConvention(conv);
+		ppc_spe->SetDefaultCallingConvention(conv);
 
 		conv = new PpcLinuxSyscallCallingConvention(ppc);
 		ppc->RegisterCallingConvention(conv);

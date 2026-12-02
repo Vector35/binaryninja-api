@@ -2876,7 +2876,7 @@ public:
 	{
 		(void)addr;
 		//Return value is put in R0. The largest value that we can put into a single integer is 12 bits
-		if (value > 0xfff || len > 4)
+		if (value > 0xfff || len < 4)
 			return false;
 
 		uint32_t movValueR0 = 0xe3a00000;
@@ -3762,6 +3762,9 @@ public:
 					uint32_t group1:4;
 					uint32_t cond:4;
 				};
+
+				if (len < sizeof(uint32_t))
+					return false;
 				_b* b = (_b*) dest32;
 				int64_t newTarget = (target + (info.implicitAddend ? ((b->imm << 2) + 8) : info.addend)) - reloc->GetAddress();
 				if ((newTarget - 8) > 0x3ffffff)
@@ -4072,6 +4075,8 @@ public:
 		auto info = reloc->GetInfo();
 		if (info.nativeType == BINARYNINJA_MANUAL_RELOCATION)
 		{  // Magic number defined in MachOView.cpp for chained fixups
+			if (len < 4)
+				return false;
 			*(uint32_t*)dest = (uint32_t)(info.target + info.addend);
 		}
 
@@ -4286,6 +4291,9 @@ public:
 		{
 		case PE_IMAGE_REL_THUMB_MOV32:
 		{
+			if (len < sizeof(uint32_t) * 2)
+				return false;
+
 			enum _mov_type : uint16_t
 			{
 				MOVW = 0b100100,

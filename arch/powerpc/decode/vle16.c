@@ -766,7 +766,9 @@ static void FillOperands16Vle(Instruction* instruction, uint16_t word16, uint64_
 
 bool Decompose16Vle(Instruction* instruction, uint16_t word16, uint64_t address, uint32_t flags)
 {
+	size_t numBytes = instruction->numBytes;
 	memset(instruction, 0, sizeof *instruction);
+	instruction->numBytes = numBytes;
 	instruction->id = Decode16Vle(word16, flags);
 	if (instruction->id == PPC_ID_INVALID)
 		return false;

@@ -2682,6 +2682,12 @@ void FillOperands32(Instruction* instruction, uint32_t word32, uint64_t address)
 		case PPC_ID_SPE_EFDSUB:
 		case PPC_ID_SPE_EFSADD:
 		case PPC_ID_SPE_EFSDIV:
+		case PPC_ID_SPE_EFSMADD:
+		case PPC_ID_SPE_EFSMSUB:
+		case PPC_ID_SPE_EFSNMADD:
+		case PPC_ID_SPE_EFSNMSUB:
+		case PPC_ID_SPE_EFSMAX:
+		case PPC_ID_SPE_EFSMIN:
 		case PPC_ID_SPE_EFSMUL:
 		case PPC_ID_SPE_EFSSUB:
 		case PPC_ID_SPE_EVADDW:
@@ -2819,6 +2825,7 @@ void FillOperands32(Instruction* instruction, uint32_t word32, uint64_t address)
 		case PPC_ID_SPE_EFSABS:
 		case PPC_ID_SPE_EFSNABS:
 		case PPC_ID_SPE_EFSNEG:
+		case PPC_ID_SPE_EFSSQRT:
 		case PPC_ID_SPE_EVABS:
 		case PPC_ID_SPE_EVADDSMIAAW:
 		case PPC_ID_SPE_EVADDSSIAAW:

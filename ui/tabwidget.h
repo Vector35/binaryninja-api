@@ -7,7 +7,10 @@
 #include <QtWidgets/QAbstractScrollArea>
 #include <QtWidgets/QStylePainter>
 #include <QtWidgets/QSplitter>
+#include <QtWidgets/QToolButton>
 #include <QtGui/QMouseEvent>
+#include <QtGui/QAction>
+#include <QtCore/QPointer>
 #include "uitypes.h"
 #include "json/json.h"
 #include "splitter.h"
@@ -29,6 +32,11 @@ class BINARYNINJAUIAPI DockableTabCollection : public QObject
 {
 	Q_OBJECT
 	std::set<DockableTabWidget*> m_containers;
+	std::function<void()> m_createTab;
+	QString m_createTabDescription = "New tab";
+	std::function<void()> m_createTabMenu;
+	QString m_createTabMenuDescription;
+	std::function<QAction*(QWidget*)> m_tabActionProvider;
 
 public:
 	DockableTabCollection(QObject* parent = nullptr) : QObject(parent) {}
@@ -36,6 +44,21 @@ public:
 	void unregisterContainer(DockableTabWidget* widget);
 
 	const std::set<DockableTabWidget*>& containers() const { return m_containers; }
+	// Split/reparented bars share this collection.
+	bool hasCreateTabAction() const { return bool(m_createTab); }
+	QString createTabDescription() const { return m_createTabDescription; }
+	void createTab();
+	void setCreateTabAction(std::function<void()> action, const QString& description);
+	bool hasCreateTabMenuAction() const { return bool(m_createTabMenu); }
+	QString createTabMenuDescription() const { return m_createTabMenuDescription; }
+	void showCreateTabMenu();
+	void setCreateTabMenuAction(std::function<void()> action, const QString& description);
+
+	void setTabActionProvider(std::function<QAction*(QWidget*)> provider) { m_tabActionProvider = std::move(provider); }
+	QAction* tabAction(QWidget* widget) const { return m_tabActionProvider ? m_tabActionProvider(widget) : nullptr; }
+
+Q_SIGNALS:
+	void createTabActionChanged();
 };
 
 /*!
@@ -63,6 +86,14 @@ struct BINARYNINJAUIAPI DockableTabInfo
 	bool modifiedIndicator;
 	bool canClose;
 	bool isDrag = false;
+	QPointer<QToolButton> actionButton;
+
+	int actionWidth() const
+	{
+		return actionButton && actionButton->defaultAction() && actionButton->defaultAction()->isVisible() ?
+			actionButton->sizeHint().width() :
+			0;
+	}
 };
 
 /*!
@@ -74,6 +105,8 @@ class BINARYNINJAUIAPI DockableTabStyle
   public:
 	virtual ~DockableTabStyle() {}
 	virtual QSize sizeForTab(const QWidget* widget, const DockableTabInfo& info, int idx, int count, int active) const;
+	virtual QRect actionButtonRect(
+		const QWidget* widget, const DockableTabInfo& info, int idx, int count, int active) const;
 	virtual QRect closeButtonRect(
 	    const QWidget* widget, const DockableTabInfo& info, int idx, int count, int active) const;
 	virtual QRect closeIconRect(
@@ -97,6 +130,8 @@ class BINARYNINJAUIAPI DefaultDockableTabStyle : public DockableTabStyle
   public:
 	virtual QSize sizeForTab(
 	    const QWidget* widget, const DockableTabInfo& info, int idx, int count, int active) const override;
+	virtual QRect actionButtonRect(
+		const QWidget* widget, const DockableTabInfo& info, int idx, int count, int active) const override;
 	virtual QRect closeButtonRect(
 	    const QWidget* widget, const DockableTabInfo& info, int idx, int count, int active) const override;
 	virtual QRect closeIconRect(
@@ -141,6 +176,9 @@ class BINARYNINJAUIAPI DockableTabBar : public QAbstractScrollArea
 
 	QTimer* m_timer;
 	QTimer* m_hoverTimer;
+	QToolButton* m_newTabButton = nullptr;
+	QToolButton* m_newTabMenuButton = nullptr;
+	void updateCreateTabAction();
 
 	void updateLayout();
 
@@ -161,6 +199,7 @@ class BINARYNINJAUIAPI DockableTabBar : public QAbstractScrollArea
 	void setCurrentIndex(int idx);
 	void setTabText(int idx, const QString& title);
 	void setTabToolTip(int idx, const QString& toolTip);
+	void setTabAction(int idx, QAction* action);
 	void setTabModifiedIndicator(int idx, bool indicator);
 	void setCanCloseTab(int idx, bool canClose);
 	void setCanCreateNewWindow(bool canCreate);

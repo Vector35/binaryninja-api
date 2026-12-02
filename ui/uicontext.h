@@ -26,6 +26,7 @@ class GlobalArea;
 class Pane;
 class ProjectStatusWidget;
 struct SelectionInfoForXref;
+struct ScriptingProfile;
 
 /*!
 
@@ -615,6 +616,7 @@ public:
 	UIActionHandler* globalActions() { return &m_globalActions; }
 	virtual UIActionHandler* contentActionHandler() = 0;
 
+	virtual bool createScriptingConsole(const ScriptingProfile& profile, bool defaultVisibility = true);
 	virtual Sidebar* sidebar() = 0;
 	virtual GlobalArea* globalArea() = 0;
 

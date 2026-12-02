@@ -20,8 +20,10 @@
 #include <vector>
 #include <functional>
 #include "binaryninjaapi.h"
+#include "remotescripting.h"
 #include "action.h"
 #include "globalarea.h"
+#include "scriptingprofile.h"
 #include "uitypes.h"
 
 #define SCRIPT_OUTPUT_UPDATE_INTERVAL 100
@@ -204,7 +206,10 @@ class BINARYNINJAUIAPI ScriptingConsoleOutput : public QPlainTextEdit
 	void viewChanged(QWidget* frame);
 };
 
-class ScriptingConsoleWidget;
+struct ScriptingSessionInfo;
+class QJsonArray;
+class QMenu;
+class ScriptingTerminal;
 
 /*!
     \ingroup scriptingconsole
@@ -213,60 +218,55 @@ class BINARYNINJAUIAPI ScriptingConsole : public SidebarWidget, BinaryNinja::Scr
 {
 	Q_OBJECT
 
-	struct ScriptOutput
-	{
-		std::string text;
-		bool isError;
-		bool isWarning;
-	};
-
-	QString m_providerName;
+	BinaryNinja::ScriptingSession m_session;
+	ScriptingProfile m_profile;
 	QString m_instanceName;
 	ScriptingInstanceRef m_instance;
-	ScriptingConsoleOutput* m_output;
-	ScriptingConsoleEdit* m_input;
-	Splitter* m_splitter;
-	QLabel* m_prompt;
-	QPushButton* m_button;
-	QTimer* m_runTimer;
-	bool m_scriptActive;
-	BinaryNinja::Ref<BinaryNinja::Logger> m_logger;
-
-	std::mutex m_mutex;
-	std::vector<ScriptOutput> m_pendingOutput;
-	QTimer* m_updateTimer;
-
-	BNScriptingProviderInputReadyState m_currentState;
-
+	ScriptingTerminal* m_terminal;
+	QAction* m_remoteAction;
+	uint64_t m_eventCursor = 0;
+	uint64_t m_activeExecution = 0;
+	bool m_closed = false;
+	bool m_continuation = false;
+	BNScriptingProviderInputReadyState m_currentState = NotReadyForInput;
 	QStringList m_history;
 	QString m_inputOutsideHistory;
-	int m_currentHistoryEntry;
+	QString m_lastSubmission;
+	int m_currentHistoryEntry = 0;
+	void initialize();
+	void refreshSession(const std::map<uint64_t, ScriptingSessionInfo>& sessions);
+	void appendEvents(const QJsonArray& events);
+	void updateSessionState(const ScriptingSessionInfo* session);
+	void recordHistory(const QString& text);
+	bool startRemoteServer();
+	void copyConnectionInfo();
+	void bindContext(uint64_t context, bool follow = false);
 
-	static int m_stateUpdatedEventType;
-
-  private Q_SLOTS:
-	void updateTimerEvent();
-	void consoleTextChanged();
+public Q_SLOTS:
 	void cancel();
-	void showCancelButton();
 
   Q_SIGNALS:
 	void viewChanged(QWidget* frame);
 	void onScriptExecution();
 	void onScriptCompletion();
 
-  protected:
-	void customEvent(QEvent* event) override;
 
   public:
 	ScriptingConsole(
 	    QWidget* parent, const QString& providerName, const QString& instanceName, ScriptingInstanceRef instance);
+	ScriptingConsole(QWidget* parent, const ScriptingProfile& profile, const QString& instanceName,
+		ScriptingInstanceRef instance, BinaryNinja::ScriptingSession session);
 	virtual ~ScriptingConsole();
 
-	QString getProviderName() const { return m_providerName; }
+	QString getProviderName() const { return m_profile.provider; }
 	QString getInstanceName() const { return m_instanceName; }
 	ScriptingInstanceRef getInstance() { return m_instance; }
-	bool getScriptIsActive() const { return m_scriptActive; }
+	bool getScriptIsActive() const { return m_activeExecution != 0; }
+	uint64_t getSessionId() const { return m_session.GetId(); }
+	ScriptingProfile getProfile() const { return m_profile; }
+	QAction* tabAction() override { return m_remoteAction; }
+	void addRemoteActions(QMenu& menu);
+	void addSessionActions(QMenu& menu);
 
 	void clearConsole();
 
@@ -296,6 +296,7 @@ class BINARYNINJAUIAPI ScriptingConsoleSidebarWidgetType : public SidebarWidgetT
 {
 public:
 	ScriptingConsoleSidebarWidgetType();
+	SidebarWidgetAndHeader* createContainer(SplitPaneWidget* panes, ViewFrame* frame, BinaryViewRef data) override;
 	SidebarWidgetLocation defaultLocation() const override { return SidebarWidgetLocation::LeftBottom; }
 	SidebarContextSensitivity contextSensitivity() const override { return GlobalSidebarContext; }
 	bool alwaysShowTabs() const override { return true; }

@@ -32,6 +32,18 @@ public:
 };
 
 
+// A font-scaled, theme-aware action button shared by headers and tab strips.
+class BINARYNINJAUIAPI HeaderToolButton : public QToolButton
+{
+public:
+	explicit HeaderToolButton(const QIcon& icon, QWidget* parent = nullptr);
+	QSize sizeHint() const override;
+	QSize minimumSizeHint() const override { return sizeHint(); }
+
+protected:
+	void paintEvent(QPaintEvent* event) override;
+};
+
 class BINARYNINJAUIAPI CustomFusionStyle : public QProxyStyle
 {
   public:

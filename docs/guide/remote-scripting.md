@@ -1,9 +1,86 @@
 # Remote Scripting
 
-The HTTP scripting server runs code in persistent Binary Ninja scripting instances.
-Create an instance through the headless launcher or register an interpreter through
-the scripting API. Each instance accepts one execution at a time and retains
-its namespace between commands.
+The scripting console and the HTTP scripting server use the same persistent
+interpreter. Define a Python function in the console and call it remotely, or
+filter analysis data remotely and inspect the resulting variables locally.
+
+## Console instances
+
+Click **+** after the last console tab to create an instance using that tab's
+profile. The adjacent down arrow lists profiles, including **Python** and
+**Remote Python**, and **Edit Profiles...**. With no tabs open, **+** uses the
+default scripting provider's profile.
+
+Each submitted command and its output appear in a separate block. Remote and
+startup commands are labeled. Submitted code keeps its `>>>` / `...` prefixes
+and a distinct background; successful commands have no completion label. Hover
+over a block to reveal **Copy output** in its lower-right corner. The block's
+context menu also offers **Copy Command**. Text can be selected across blocks.
+**Clear History** removes the displayed blocks without changing the input draft.
+
+The inline code editor follows the latest output and scrolls with the history.
+Its background stays plain until the code is submitted.
+It supports multiline input (Shift+Enter), command
+history, Ctrl+R history search, and Tab completion with argument assistance.
+Pasted code stays editable until you submit
+it with Enter. When a script requests input, the prompt switches to **Input**,
+and the response appears in that command's output block.
+Tab opens code suggestions in a single panel with any argument hint above the
+list. Up/Down select a suggestion without editing the draft; Enter or Tab inserts
+it. Escape dismisses the panel without changing the input.
+Click the current `>>>` or `...` prompt to open a larger code editor, or click
+an executed block's `>>>` to reopen its source. The pointer changes to a pointing
+hand over clickable prompts. The editor opens in a
+non-modal window that stays on top, so the rest of the application stays usable.
+**Copy Code** copies the source.
+**Use in Console** returns the edited draft to the input editor, where Enter
+submits it. Opening a past command or cancelling leaves the console draft
+unchanged. **Edit Input...** in the context menu opens the same editor.
+
+Profiles have a friendly name, an instance type (scripting provider), startup code,
+and a remote-access option. **Edit Profiles...** saves profiles for future instances.
+The startup code editor shows line numbers. Tab and
+Shift-Tab indent and unindent the current line or selected lines; Enter preserves
+leading whitespace. Ctrl-Tab and Ctrl-Shift-Tab move focus to the next or previous
+control. Loading and pasting preserve the supplied text and indentation.
+The console input popup uses the same editor. Editing startup code does not execute it.
+Existing instances retain the profile they were created with; **+** duplicates
+that profile even after its saved definition is edited or deleted. Selecting a
+profile from the arrow menu uses its saved definition. Startup code runs once in
+the new interpreter, using the window's execution context. Reopening a tab does
+not rerun it. Providers must support block execution to use startup code.
+
+**Python** starts a local interpreter with no additional startup code. **Remote
+Python** imports `view_info`, `list_sections`, `search_functions`, `resolve_function`, `decompile_function`,
+`function_callers`, and `function_callees` from `binaryninja.scriptinghelpers` into
+the interpreter and enables remote access after startup succeeds. Failed startup
+leaves the console available for inspection, with errors in its transcript, and
+does not automatically register it for remote access. Closing the tab while
+startup runs does not interrupt initialization.
+
+A cloud icon appears before a console tab's name while its instance is registered
+and the server is running. Click the icon to copy that instance's connection info,
+including when another tab is selected.
+
+The three-bar menu at the right of the console tabs contains **Copy Connection
+Info**, **Enable/Disable Remote Access**, **Start/Stop Server**, execution context
+selection, instance termination, and **Open Existing Instance**. Opening the menu
+does not enable remote access. **Copy Connection Info** is available when the
+selected instance is registered and the server is running. It provides the URL, bearer
+token, instance ID, and a path to the bundled agent skill. This starts a local HTTP service; it does not move code or
+data to a cloud host. Treat the token as access to code execution in Binary Ninja.
+
+**Disable Remote Access** unregisters the selected instance without losing its
+variables or stopping its code. **Stop Server** suspends access to all registered
+instances and retains their registrations. **Terminate Instance** stops a session.
+Closing a tab leaves its instance available in the three-bar menu's **Open Existing Instance**.
+The session’s `state` is `open` while it accepts work, `terminating` while it
+drains, and `closed` when stopped. Sessions last for the lifetime of the application.
+
+Remote submissions appear in the same transcript with a `[remote]` label. One
+execution runs per instance. Additional submissions return a busy error; input
+for `input()` is submitted separately. A disconnected HTTP client does not cancel
+execution.
 
 ## HTTP workflow
 
@@ -27,7 +104,7 @@ operations. `GET /help` returns this guide as JSON (`format` and `content`). Unk
 endpoints point back to discovery. The root and help require the same bearer token
 as execution; no plugin installation or local source-code search is needed.
 
-Use the instance ID from the connection information to reuse its namespace. Create a new
+Use the copied instance ID to share the selected console's namespace. Create a new
 instance only when you want a separate interpreter. If a sandbox blocks loopback
 connections, grant your HTTP client local-network access through its normal
 permission mechanism and retry the same URL and token. Sandboxed clients can report
@@ -94,7 +171,7 @@ if execution['status'] == 'running' and not execution['waitingForInput']:
 ```
 
 Creating an instance over HTTP also registers it for remote access. Existing
-instances must be registered through the scripting API before
+instances must be registered from the console or the native scripting API before
 HTTP clients can discover or access them. Registration preserves their namespaces,
 context policy, and execution state.
 
@@ -176,6 +253,7 @@ can continue until the provider processes the request.
 `from binaryninja import scriptinghelpers as helpers` provides a small set of
 analysis conveniences in local consoles, remote instances, and headless scripts.
 Enabling remote access itself does not inject helper functions into the namespace.
+The **Remote Python** profile explicitly imports them through its editable startup code.
 
 - `view_info(view)` returns loaded-view identity, architecture/platform, address
   span, raw-data length, analysis state, and function/section counts. It neither
@@ -225,13 +303,18 @@ print({'count': len(candidates), 'first': [f.name for f in candidates[:5]]})
 ```
 
 A later execution in that same instance can inspect `candidates[0]` without
-recomputing the list. Reuse workers or explicitly delete them when finished. Namespaces are independent, but BinaryViews
+recomputing the list. Workers remain visible through the console's existing
+instance picker. Reuse them or explicitly delete them when finished. Closing a tab
+or disconnecting is not cancellation. Namespaces are independent, but BinaryViews
 can be shared: coordinate edits. Multiple instances are neither a sandbox nor a
 guarantee of parallel Python speedups.
 
 ## Context and analysis
 
-Inspect `/contexts` and use `PUT /instances/ID/context` with
+Console-created instances follow their window's current selection. Enabling remote
+access preserves that policy. HTTP-created sessions capture the active window’s GUI
+context at creation. The terminal context menu offers **Execution Context** choices
+for pinning a selection or following a window. Inspect `/contexts` and use `PUT /instances/ID/context` with
 `{"context": ID, "follow": false}` to pin a context, or `follow: true` to follow it.
 Context changes require an idle session. Headless code can open and retain its own
 BinaryViews using `binaryninja.load`.

@@ -6,7 +6,7 @@ description: Analyze binaries and operate Binary Ninja through a supplied remote
 # Binary Ninja remote scripting
 
 Use the URL, token, and instance from the supplied connection info. Scripts run
-inside the selected Binary Ninja interpreter. Keep analysis
+inside Binary Ninja and share the selected console's interpreter. Keep analysis
 objects there; return compact text or JSON to the client.
 
 ## Connect and execute
@@ -169,7 +169,8 @@ then submit only the corrected inspection with a new request ID. Do not rerun
 ## Discover APIs and inspect functions
 
 Import the analysis helpers explicitly; they work in local consoles, remote
-instances, and headless scripts:
+instances, and headless scripts. The default Remote Python console profile also
+imports the individual helpers through its startup code; other profiles may not:
 
 ```python
 from binaryninja import scriptinghelpers as helpers

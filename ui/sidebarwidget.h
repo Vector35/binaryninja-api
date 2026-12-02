@@ -11,6 +11,7 @@ class ContextMenuManager;
 class SplitTabWidget;
 class SidebarWidgetType;
 class SidebarHeader;
+class SidebarWidgetAndHeader;
 class DockableTabCollection;
 class Pane;
 class SplitPaneWidget;
@@ -81,6 +82,7 @@ public:
 	virtual void setPrimaryOrientation(Qt::Orientation /*orientation*/) {}
 
 	virtual QWidget* headerWidget() { return nullptr; }
+	virtual QAction* tabAction() { return nullptr; }
 	virtual SidebarHeaderBehavior headerBehavior() const { return SidebarHeaderVisible; }
 };
 
@@ -109,6 +111,15 @@ class BINARYNINJAUIAPI SidebarWidgetAndHeader : public QWidget
 private Q_SLOTS:
 	void tabChanged(QWidget* widget);
 	void tabClosed(QWidget* widget);
+
+protected:
+	// Call from the derived constructor after its state has been initialized.
+	void enableTabCreation(const QString& description, const QString& menuDescription = QString());
+	virtual SidebarHeader* createCombinedHeader();
+	virtual Qt::Corner combinedHeaderCorner() const { return Qt::TopLeftCorner; }
+	virtual void createWidget() {}
+	virtual void showCreateWidgetMenu() {}
+	virtual void notifySelectionChanged() {}
 
 public:
 	SidebarWidgetAndHeader(SidebarWidgetType* type, SplitPaneWidget* panes, ViewFrame* frame, BinaryViewRef data);
@@ -299,6 +310,8 @@ public:
 	}
 
 	virtual bool deactivateOnLastTabClose() const { return false; }
+
+	virtual SidebarWidgetAndHeader* createContainer(SplitPaneWidget* panes, ViewFrame* frame, BinaryViewRef data);
 
 	void updateTheme();
 };

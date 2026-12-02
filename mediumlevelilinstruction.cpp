@@ -2427,8 +2427,10 @@ vector<Variable> MediumLevelILCallInstruction::GetOutputVariables() const
 
 vector<SSAVariable> MediumLevelILCallSSAInstruction::GetOutputSSAVariables() const
 {
+	auto outputs = GetOutputExprs();
 	vector<SSAVariable> result;
-	for (auto i : GetOutputExprs())
+	result.reserve(outputs.size());
+	for (auto i : outputs)
 	{
 		if (i.operation == MLIL_RETURN_BY_REF)
 			i = i.GetSourceExpr<MLIL_RETURN_BY_REF>();

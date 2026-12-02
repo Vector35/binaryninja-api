@@ -8857,6 +8857,8 @@ extern "C"
 	BINARYNINJACOREAPI char* BNGetScriptingSessionExecutionResult(uint64_t session, uint64_t execution, uint64_t after);
 	BINARYNINJACOREAPI char* BNSubmitScriptingSession(
 		uint64_t session, const char* source, const char* mode, const char* origin, const char* requestId);
+	// Request interruption of the named execution if it is still active.
+	BINARYNINJACOREAPI bool BNCancelScriptingSessionExecution(uint64_t session, uint64_t execution);
 	BINARYNINJACOREAPI bool BNTerminateScriptingSession(uint64_t session);
 	BINARYNINJACOREAPI uint64_t BNRegisterScriptingSessionListener(BNScriptingSessionListener* listener);
 	BINARYNINJACOREAPI void BNUnregisterScriptingSessionListener(uint64_t listener);

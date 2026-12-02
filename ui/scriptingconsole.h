@@ -226,6 +226,7 @@ class BINARYNINJAUIAPI ScriptingConsole : public SidebarWidget, BinaryNinja::Scr
 	QAction* m_remoteAction;
 	uint64_t m_eventCursor = 0;
 	uint64_t m_activeExecution = 0;
+	bool m_supportsCancellation = false;
 	bool m_closed = false;
 	bool m_continuation = false;
 	BNScriptingProviderInputReadyState m_currentState = NotReadyForInput;

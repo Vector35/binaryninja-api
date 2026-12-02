@@ -370,7 +370,7 @@ class ScriptingInstance:
 	def execute_script_input_from_filename(self, filename):
 		return core.BNExecuteScriptInputFromFilename(self.handle, filename)
 
-	def cancel_script_input(self, text):
+	def cancel_script_input(self, text=None):
 		return core.BNCancelScriptInput(self.handle)
 
 	def set_current_binary_view(self, view):
@@ -839,6 +839,8 @@ class PythonScriptingInstance(ScriptingInstance):
 
 			self.exit = False
 			self.pending_execution = None
+			self.executing = False
+			self.cancel_requested = False
 			self.input = ""
 
 			self.completer = bncompleter.Completer(namespace=self.locals)
@@ -863,6 +865,7 @@ from binaryninja import *
 					self.locals.remove_blacklist_item(name)
 
 		def execute(self, source, *, filename=None):
+			self.cancel_requested = False
 			self.pending_execution = (source, filename)
 			self.event.set()
 
@@ -912,6 +915,10 @@ from binaryninja import *
 			previous_file_globals = None
 
 			try:
+				self.executing = True
+				if self.cancel_requested:
+					raise KeyboardInterrupt
+
 				try:
 					self.update_locals()
 				except Exception:
@@ -927,6 +934,7 @@ from binaryninja import *
 				self.interpreter.record_failure(exc)
 				traceback.print_exc()
 			finally:
+				self.executing = False
 				if previous_file_globals is not None:
 					self.locals.pop('__name__', None)
 					self.locals.pop('__file__', None)
@@ -958,6 +966,21 @@ from binaryninja import *
 			value, scope = Settings().get_bool_with_scope("python.updateAnalysisAfterCommand")
 			if scope == SettingsScope.SettingsInvalidScope or value:
 				self.active_view.update_analysis()
+
+		def cancel(self):
+			if self.cancel_requested:
+				return
+
+			self.cancel_requested = True
+			if not self.executing or self.ident is None:
+				return
+
+			thread_id = ctypes.c_long(self.ident)
+			if ctypes.pythonapi.PyThreadState_SetAsyncExc(thread_id, ctypes.py_object(KeyboardInterrupt)) != 1:
+				ctypes.pythonapi.PyThreadState_SetAsyncExc(thread_id, None)
+
+			# Wake input() as well as interrupting running Python code.
+			self.event.set()
 
 		def update_locals(self):
 			self.active_view = self.current_view
@@ -1131,14 +1154,7 @@ from binaryninja import *
 
 	@abc.abstractmethod
 	def perform_cancel_script_input(self):
-		for tid, tobj in threading._active.items():  # type: ignore
-			if tobj is self.interpreter:
-				if ctypes.pythonapi.PyThreadState_SetAsyncExc(
-				    ctypes.c_long(tid), ctypes.py_object(KeyboardInterrupt)
-				) != 1:
-					ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_long(tid), None)
-				self.interpreter.event.set()
-				break
+		self.interpreter.cancel()
 
 	@abc.abstractmethod
 	def perform_set_current_binary_view(self, view):

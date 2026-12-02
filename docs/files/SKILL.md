@@ -106,6 +106,8 @@ returned cursor. Set the client timeout above the requested wait. `timedOut` and
 
 `succeeded`, `failed`, `cancelled`, and `incomplete` are terminal. `completed`
 means a legacy provider did not report an outcome; inspect its errors.
+To interrupt a running execution, send `POST /instances/ID/executions/EXECUTION/cancel`
+with `{}`, then collect its final status using the same execution ID.
 `waitingForInput` requires input through the execution's `/input` endpoint.
 `truncated` means retained output was lost. HTTP 410 means the execution or retry
 record expired; do not automatically rerun it. A recent retry with the same
@@ -268,5 +270,5 @@ Saving a database is a separate operation from changing its in-memory view.
 One execution runs per instance. For independent work, create a named instance,
 bind its context, submit with `waitMs: 0`, and collect its result later. Separate
 interpreters can share BinaryViews; coordinate modifications. Disconnecting or
-closing a console tab does not cancel work. Terminating an instance
-discards its namespace.
+closing a console tab does not cancel work. Cancellation is best effort, and
+terminating an instance discards its namespace.

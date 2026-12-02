@@ -46,6 +46,11 @@ impl ScriptingSession {
         }
     }
 
+    /// Request interruption of the named execution. Check its result for the final status.
+    pub fn cancel(&self, execution: u64) -> bool {
+        unsafe { BNCancelScriptingSessionExecution(self.0, execution) }
+    }
+
     pub fn instance(&self) -> Option<Ref<ScriptingInstance>> {
         let handle = unsafe { BNGetScriptingSessionInstance(self.0) };
         (!handle.is_null()).then(|| unsafe { Ref::new(ScriptingInstance::from_raw(handle)) })

@@ -33,6 +33,10 @@ class ScriptingSession:
         """Admit code without waiting for execution; variables persist between calls."""
         return json.loads(core.BNSubmitScriptingSession(self.id, source, mode, "local", request_id))
 
+    def cancel(self, execution_id: int) -> bool:
+        """Request interruption of an active execution. Use execution_result() to check the outcome."""
+        return core.BNCancelScriptingSessionExecution(self.id, execution_id)
+
     def events(self, after: int = 0) -> dict[str, Any]:
         return json.loads(core.BNGetScriptingSessionEvents(self.id, after))
 

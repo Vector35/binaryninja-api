@@ -22,7 +22,8 @@ The inline code editor follows the latest output and scrolls with the history.
 Its background stays plain until the code is submitted.
 It supports multiline input (Shift+Enter), command
 history, Ctrl+R history search, and Tab completion with argument assistance.
-Pasted code stays editable until you submit
+Press Ctrl+C with no text selected or choose **Cancel Execution** from the console
+menu to interrupt the active command. Pasted code stays editable until you submit
 it with Enter. When a script requests input, the prompt switches to **Input**,
 and the response appears in that command's output block.
 Tab opens code suggestions in a single panel with any argument hint above the
@@ -79,7 +80,8 @@ drains, and `closed` when stopped. Sessions last for the lifetime of the applica
 
 Remote submissions appear in the same transcript with a `[remote]` label. One
 execution runs per instance. Additional submissions return a busy error; input
-for `input()` is submitted separately. A disconnected HTTP client does not cancel
+for `input()` is submitted separately. Cancellation is best effort, particularly
+while Python is inside a native call. A disconnected HTTP client does not cancel
 execution.
 
 ## HTTP workflow
@@ -209,7 +211,7 @@ is not a timeout. A script requesting input returns promptly with
 requests return a snapshot with `waitLimited: true` if still running and not
 waiting for input. Collect again later; neither flag cancels or loses work.
 Waiting uses asynchronous notifications without holding session/provider locks.
-The server permits 32 connections; waits leave capacity for input.
+The server permits 32 connections; waits leave capacity for cancellation and input.
 Each connection serves one request with a 45-second deadline, including a maximum
 10-second body read and 25-second execution wait. Use a client timeout above the
 requested wait, with room for transport overhead.
@@ -244,7 +246,10 @@ work. Stopping the listener disconnects clients but does not stop their executio
 Restart it, copy fresh connection information, and collect the original execution.
 
 Supply program input with `POST /instances/ID/executions/EXECUTION/input` and
-`{"input": "text\n"}`. To request
+`{"input": "text\n"}`. Request cancellation with the corresponding `/cancel`
+endpoint and `{}`. Locally, call `session.cancel(execution_id)` on a Python
+`ScriptingSession`. It returns `True` when the request is accepted. Check
+`session.execution_result(execution_id)` for the final status. To request
 termination of the entire instance, use `DELETE /instances/ID`. Running code
 can continue until the provider processes the request.
 

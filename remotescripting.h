@@ -31,6 +31,7 @@ namespace BinaryNinja {
 		std::string GetExecutionResult(uint64_t execution, uint64_t after = 0) const;
 		std::string Submit(const std::string& source, const std::string& mode = "block",
 			const std::string& origin = "local", const std::string& requestId = "") const;
+		bool CancelExecution(uint64_t execution) const;
 		static std::string GetContexts();
 		bool BindContext(uint64_t context, bool follow = false) const;
 		bool Terminate() const;

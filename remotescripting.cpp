@@ -71,6 +71,12 @@ string ScriptingSession::Submit(
 }
 
 
+bool ScriptingSession::CancelExecution(uint64_t execution) const
+{
+	return BNCancelScriptingSessionExecution(m_id, execution);
+}
+
+
 string ScriptingSession::GetContexts()
 {
 	return TakeString(BNGetScriptingContexts());

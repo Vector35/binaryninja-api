@@ -97,6 +97,12 @@ Large lists are paginated with `offset` and `limit`. Responses include `count`, 
 
 Addresses in tool output are formatted as hexadecimal strings so clients do not lose precision when handling 64-bit addresses.
 
+### Cancelling a Tool Call
+
+Clients that support MCP cancellation can cancel queued or running tool calls. Running tools stop at a safe checkpoint. A blocking operation may finish before the tool reaches its next checkpoint. Closing the input stream of the headless server signals cancellation of its outstanding calls as it shuts down.
+
+Cancelling `bn_analysis_update_and_wait` ends the wait while analysis continues. Use `bn_analysis_abort` to explicitly stop analysis on the binary. Edits committed before cancellation remain applied.
+
 ## GUI Server
 
 The GUI MCP server is hosted inside the Binary Ninja application. It uses HTTP only and must be both enabled and started before a client can connect. Some MCP clients refer to this as an HTTP or streamable HTTP server.

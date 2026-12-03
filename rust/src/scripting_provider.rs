@@ -15,6 +15,7 @@ use crate::string::{strings_to_string_list, BnString, IntoCStr};
 
 pub type ScriptingProviderExecuteResult = BNScriptingProviderExecuteResult;
 pub type ScriptingProviderInputReadyState = BNScriptingProviderInputReadyState;
+pub type ScriptingDocumentationMode = BNScriptingDocumentationMode;
 
 /// Register a new scripting provider.
 pub fn register_scripting_provider<S>(provider: S) -> (&'static S, ScriptingProvider)
@@ -40,6 +41,13 @@ where
         !result.is_null(),
         "Should always be able to register a provider"
     );
+    if S::HAS_DOCUMENTATION {
+        let callbacks = BNScriptingProviderDocumentationCallbacks {
+            context: leaked_provider as *mut _ as *mut c_void,
+            getDocumentation: Some(cb_get_documentation::<S>),
+        };
+        unsafe { BNSetScriptingProviderDocumentationCallback(result, &callbacks) };
+    }
     let provider_core = unsafe { ScriptingProvider::from_raw(result) };
     (leaked_provider, provider_core)
 }
@@ -49,12 +57,18 @@ pub trait CustomScriptingProvider {
 
     const NAME: &'static str;
     const API_NAME: &'static str;
+    const HAS_DOCUMENTATION: bool = false;
 
     fn load_module(&self, repo_path: &str, plugin_path: &str, force: bool) -> bool;
 
     fn install_modules(&self, modules: &str) -> bool;
 
     fn create_instance(&self) -> Self::Instance;
+
+    /// Returns a JSON object for the requested overview, search text, or topic ID.
+    fn get_documentation(&self, _mode: ScriptingDocumentationMode, _query: &str) -> Option<String> {
+        None
+    }
 }
 
 pub trait CustomScriptingInstance {
@@ -179,6 +193,21 @@ impl ScriptingProvider {
         let result = unsafe { BNGetScriptingProviderAPIName(self.handle) };
         assert!(!result.is_null());
         unsafe { BnString::into_string(result) }
+    }
+
+    pub fn has_documentation(&self) -> bool {
+        unsafe { BNScriptingProviderHasDocumentation(self.handle) }
+    }
+
+    /// Returns the provider's JSON documentation result, if available.
+    pub fn get_documentation(&self, mode: ScriptingDocumentationMode, query: &str) -> Option<String> {
+        let query = query.to_cstr();
+        let result = unsafe { BNGetScriptingProviderDocumentation(self.handle, mode, query.as_ptr()) };
+        if result.is_null() {
+            None
+        } else {
+            Some(unsafe { BnString::into_string(result) })
+        }
     }
 
     pub fn load_module(&self, repository: &str, module: &str, force: bool) -> bool {
@@ -474,6 +503,21 @@ impl<L: ScriptingOutputListener> ScriptingInstanceWithListener<'_, L> {
         unsafe {
             BNUnregisterScriptingInstanceOutputListener(self.instance.handle, &mut callbacks)
         };
+    }
+}
+
+unsafe extern "C" fn cb_get_documentation<S: CustomScriptingProvider>(
+    ctxt: *mut c_void,
+    mode: ScriptingDocumentationMode,
+    query: *const c_char,
+) -> *mut c_char {
+    let provider = unsafe { &*ctxt.cast::<S>() };
+    let Ok(query) = unsafe { CStr::from_ptr(query) }.to_str() else {
+        return std::ptr::null_mut();
+    };
+    match provider.get_documentation(mode, query) {
+        Some(result) => BnString::into_raw(BnString::new(result)),
+        None => std::ptr::null_mut(),
     }
 }
 

@@ -3407,6 +3407,19 @@ extern "C"
 		void (*dependencyResolved)(void* ctxt, const char* repository, const char* path);
 	} BNPluginDependencyResolutionCallbacks;
 
+	BN_ENUM(uint8_t, BNScriptingDocumentationMode)
+	{
+		ScriptingDocumentationOverview,
+		ScriptingDocumentationSearch,
+		ScriptingDocumentationRead
+	};
+
+	typedef struct BNScriptingProviderDocumentationCallbacks
+	{
+		void* context;
+		char* (*getDocumentation)(void* ctxt, BNScriptingDocumentationMode mode, const char* query);
+	} BNScriptingProviderDocumentationCallbacks;
+
 	typedef struct BNScriptingProviderModuleInstalledCallbacks
 	{
 		void* context;
@@ -8814,6 +8827,11 @@ extern "C"
 	    BNScriptingProvider* provider, const char* repository, const char* module, bool force);
 	BINARYNINJACOREAPI bool BNInstallScriptingProviderModules(BNScriptingProvider* provider, const char* modules);
 	BINARYNINJACOREAPI bool BNIsScriptingProviderModuleInstalled(BNScriptingProvider* provider, const char* modules);
+	BINARYNINJACOREAPI bool BNScriptingProviderHasDocumentation(BNScriptingProvider* provider);
+	BINARYNINJACOREAPI char* BNGetScriptingProviderDocumentation(
+	    BNScriptingProvider* provider, BNScriptingDocumentationMode mode, const char* query);
+	BINARYNINJACOREAPI void BNSetScriptingProviderDocumentationCallback(
+	    BNScriptingProvider* provider, const BNScriptingProviderDocumentationCallbacks* callbacks);
 	BINARYNINJACOREAPI void BNSetScriptingProviderModuleInstalledCallback(BNScriptingProvider* provider,
 	    BNScriptingProviderModuleInstalledCallbacks* callbacks);
 	BINARYNINJACOREAPI void BNSetScriptingProviderInstallModulesWithExclusionsCallback(BNScriptingProvider* provider,

@@ -20791,6 +20791,13 @@ namespace BinaryNinja {
 		std::string GetName();
 		std::string GetAPIName();
 		bool IsModuleInstalled(const std::string& modules);
+		bool HasDocumentation() const;
+		/*! Returns a JSON object from the provider, or no value if unavailable. Pass an empty query for the
+		    overview, search text for search, or an exact topic ID for read. */
+		std::optional<std::string> GetDocumentation(BNScriptingDocumentationMode mode, const std::string& query = "") const;
+		/*! Installs an optional documentation callback. The callback returns JSON allocated with BNAllocString,
+		    or null if unavailable. Its context must remain valid for in-flight calls after replacement. */
+		void SetDocumentationCallback(const BNScriptingProviderDocumentationCallbacks* callbacks);
 
 		static std::vector<Ref<ScriptingProvider>> GetList();
 		static Ref<ScriptingProvider> GetByName(const std::string& name);

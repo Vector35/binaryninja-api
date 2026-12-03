@@ -52,7 +52,7 @@ from . import log
 from .extensionmanager import RepositoryManager
 from .requirementcheck import (pip_dependency_conflicts, pip_requirements_excluding_packages,
 	pip_requirements_from_dependency_metadata, pip_requirements_satisfied)
-from .enums import ScriptingProviderExecuteResult, ScriptingProviderInputReadyState
+from .enums import ScriptingDocumentationMode, ScriptingProviderExecuteResult, ScriptingProviderInputReadyState
 from .settings import Settings
 from .enums import SettingsScope
 import json
@@ -495,7 +495,39 @@ class ScriptingProvider(metaclass=_ScriptingProviderMetaclass):
 		self._dependency_conflict_cb.context = None
 		self._dependency_conflict_cb.getDependencyConflicts = self._dependency_conflict_cb.getDependencyConflicts.__class__(self._dependency_conflicts)
 		core.BNSetScriptingProviderDependencyConflictCallback(self.handle, self._dependency_conflict_cb)
+		if type(self).perform_get_documentation is not ScriptingProvider.perform_get_documentation:
+			self._documentation_cb = core.BNScriptingProviderDocumentationCallbacks()
+			self._documentation_cb.context = None
+			self._documentation_cb.getDocumentation = self._documentation_cb.getDocumentation.__class__(
+				self._get_documentation_for_callback)
+			core.BNSetScriptingProviderDocumentationCallback(self.handle, self._documentation_cb)
 		self.__class__._registered_providers.append(self)
+
+	def has_documentation(self) -> bool:
+		"""Whether this provider offers documentation lookup."""
+		return core.BNScriptingProviderHasDocumentation(self.handle)
+
+	def get_documentation(self, mode: ScriptingDocumentationMode, query: str = "") -> Optional[dict]:
+		"""Get provider documentation using an overview, search text, or an exact topic ID."""
+		result = core.BNGetScriptingProviderDocumentation(self.handle, mode, query)
+		return json.loads(result) if result is not None else None
+
+	def perform_get_documentation(self, mode: ScriptingDocumentationMode, query: str) -> Optional[dict]:
+		"""Implement to supply documentation without creating a scripting instance.
+
+		Overview receives an empty query, search receives free text, and read receives an exact topic ID.
+		Return a JSON-serializable object, or None when documentation is unavailable. Search results should
+		include a topic ID for each match. To report a lookup error, return errorCode and errorMessage strings.
+		"""
+		return None
+
+	def _get_documentation_for_callback(self, ctx, mode, query):
+		try:
+			result = self.perform_get_documentation(ScriptingDocumentationMode(mode), query.decode("utf-8"))
+			return core.BNAllocString(json.dumps(result)) if result is not None else None
+		except Exception:
+			logger.log_error_for_exception("Could not get scripting provider documentation")
+			return None
 
 	def _create_instance(self, ctxt):
 		try:
@@ -521,6 +553,13 @@ class ScriptingProvider(metaclass=_ScriptingProviderMetaclass):
 
 	def _install_modules(self, ctx, modules: bytes) -> bool:
 		return False
+
+	def _install_modules_for_callback(self, ctx, modules: bytes) -> bool:
+		try:
+			return self._install_modules(ctx, modules)
+		except Exception:
+			dependency_installer_logger.log_error_for_exception("Dependency installation failed")
+			return False
 
 	def _install_modules_with_exclusions(self, ctx, modules: bytes, excluded_package_names, excluded_package_name_count: int) -> bool:
 		exclusions = {
@@ -1046,6 +1085,9 @@ from binaryninja import *
 
 	@abc.abstractmethod
 	def perform_execute_script_input_from_filename(self, filename):
+		if self.input_ready_state != ScriptingProviderInputReadyState.ReadyForScriptExecution:
+			return ScriptingProviderExecuteResult.InvalidScriptInput
+
 		if isinstance(filename, bytes):
 			filename = filename.decode("utf-8")
 		if not os.path.exists(filename) and os.path.isfile(filename):
@@ -1060,21 +1102,31 @@ from binaryninja import *
 		if len(file_contents) == 0:
 			return ScriptingProviderExecuteResult.SuccessfulScriptExecution
 
-		_code = code.compile_command(file_contents.decode('utf-8'), filename, 'exec')
+		try:
+			_code = code.compile_command(file_contents.decode('utf-8'), filename, 'exec')
+		except (SyntaxError, ValueError, OverflowError):
+			return ScriptingProviderExecuteResult.InvalidScriptInput
+		if _code is None:
+			return ScriptingProviderExecuteResult.IncompleteScriptInput
+
 		self.interpreter.locals['__file__'] = filename
 		self.interpreter.locals['__name__'] = '__main__'
+		self.input_ready_state = ScriptingProviderInputReadyState.NotReadyForInput
 		self.interpreter.execute(_code)
 
 		return ScriptingProviderExecuteResult.SuccessfulScriptExecution
 
 	@abc.abstractmethod
 	def perform_cancel_script_input(self):
+		waiting_for_input = self.input_ready_state == ScriptingProviderInputReadyState.ReadyForScriptProgramInput
 		for tid, tobj in threading._active.items():  # type: ignore
 			if tobj is self.interpreter:
 				if ctypes.pythonapi.PyThreadState_SetAsyncExc(
 				    ctypes.c_long(tid), ctypes.py_object(KeyboardInterrupt)
 				) != 1:
 					ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_long(tid), None)
+				elif waiting_for_input:
+					self.interpreter.event.set()
 				break
 
 	@abc.abstractmethod
@@ -1146,6 +1198,10 @@ class PythonScriptingProvider(ScriptingProvider):
 	apiName = f"python{sys.version_info.major}"  # Used for plugin compatibility testing
 	instance_class: TypeHintType[PythonScriptingInstance] = PythonScriptingInstance
 	magic_variables: Dict[str, 'MagicVariable'] = {}
+
+	def perform_get_documentation(self, mode: ScriptingDocumentationMode, query: str) -> Optional[dict]:
+		from . import scriptingdocumentation
+		return scriptingdocumentation.get_documentation(mode, query, binaryninja.__version__)
 
 	@dataclasses.dataclass
 	class MagicVariable:
@@ -1374,13 +1430,6 @@ class PythonScriptingProvider(ScriptingProvider):
 			env["PATH"] = str(python_home) + os.pathsep + env["PATH"] if env.get("PATH") else str(python_home)
 
 		return env
-
-	def _install_modules_for_callback(self, ctx, modules: bytes) -> bool:
-		try:
-			return self._install_modules(ctx, modules)
-		except Exception:
-			dependency_installer_logger.log_error_for_exception("Dependency installation failed")
-			return False
 
 	def _install_modules(self, ctx, _modules: bytes) -> bool:
 		# This callback should not be called directly

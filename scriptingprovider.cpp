@@ -447,6 +447,31 @@ bool ScriptingProvider::IsModuleInstalled(const string& modules)
 }
 
 
+bool ScriptingProvider::HasDocumentation() const
+{
+	return BNScriptingProviderHasDocumentation(m_object);
+}
+
+
+optional<string> ScriptingProvider::GetDocumentation(BNScriptingDocumentationMode mode, const string& query) const
+{
+	char* json = BNGetScriptingProviderDocumentation(m_object, mode, query.c_str());
+	if (!json)
+	{
+		return nullopt;
+	}
+	string result(json);
+	BNFreeString(json);
+	return result;
+}
+
+
+void ScriptingProvider::SetDocumentationCallback(const BNScriptingProviderDocumentationCallbacks* callbacks)
+{
+	BNSetScriptingProviderDocumentationCallback(m_object, callbacks);
+}
+
+
 vector<Ref<ScriptingProvider>> ScriptingProvider::GetList()
 {
 	size_t count;

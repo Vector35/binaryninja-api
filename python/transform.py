@@ -715,11 +715,12 @@ class TransformContext:
 
 		**Mode Behavior:**
 
-		- **Full Mode (default)**: Discovery and extraction happen automatically in one pass. After ``process()``,
+		- **Full Mode**: Discovery and extraction happen automatically in one pass. After ``process()``,
 		  ``available_files`` will be populated on the container context (the one with the archive transform),
 		  and all files will already be extracted.
 		- **Interactive Mode**: Discovery pauses for user selection. After first ``process()``, ``available_files``
 		  is populated on the parent context (the container), and you must call ``set_requested_files()`` before extraction proceeds.
+		- **Adaptive Mode (default)**: Discover all paths, unless a container has more files than the Adaptive Container Threshold, which will put it in Interactive to preserve performance.
 
 		:return: List of filenames that can be extracted from this container
 		:rtype: List[str]
@@ -728,7 +729,7 @@ class TransformContext:
 
 		.. code-block:: python
 
-			# Full mode (default) - all files extracted automatically
+			# Full mode - all files extracted automatically
 			session = TransformSession("archive.zip")
 			session.process() # Discovery + extraction in one pass
 
@@ -781,6 +782,8 @@ class TransformContext:
 		  the transform for extraction, so all files are extracted in one pass.
 		- **Interactive Mode**: Transform returns ``False``, user must call ``set_requested_files()`` manually,
 		  then call ``process_from()`` to continue.
+		- **Adaptive Mode**: Behaves like Full, except for a container with more files than ``files.container.adaptiveThreshold``,
+		  which behaves like Interactive.
 
 		:param files: List of filenames that can be extracted from this container
 		"""
@@ -826,6 +829,8 @@ class TransformContext:
 
 		- **Full Mode**: Called automatically by the session with all available files, you rarely need to call this.
 		- **Interactive Mode**: You must call this manually to select which files to extract.
+		- **Adaptive Mode**: Called automatically, except for a container with more files than ``files.container.adaptiveThreshold``,
+		  where you must call this manually.
 
 		:param files: List of filenames to extract (must be subset of ``available_files``)
 		"""
@@ -887,13 +892,14 @@ class TransformSession:
 	maintaining a tree of ``TransformContext`` objects representing each extraction stage.
 
 	:param Union[str, 'binaryview.BinaryView'] filename_or_view: Path to the file to process, or an existing BinaryView to start from.
-	:param TransformSessionMode mode: Session mode controlling extraction behavior. Can be ``TransformSessionMode.Full`` (automatic), ``TransformSessionMode.Interactive`` (requires user selection), or None to use the default mode from settings. Defaults to None.
+	:param TransformSessionMode mode: Session mode controlling extraction behavior. Can be ``TransformSessionMode.Full`` (automatic), ``TransformSessionMode.Interactive`` (requires user selection), ``TransformSessionMode.Adaptive`` (automatic for small containers, user selection for large ones), or None to use the default mode from settings. Defaults to None.
 	:param dict options: Dictionary of session-time settings overrides that apply only to this session. These ephemeral settings override global settings and are accessible to transforms via ``TransformContext.settings``. For example, ``{'files.universal.architecturePreference': ['x86_64']}`` to prefer x86_64 when opening universal binaries. Defaults to empty dict.
 
 	**Modes:**
 
-	- **Full Mode** (default): Automatically extracts all files through nested containers
+	- **Full Mode**: Automatically extracts all files through nested containers
 	- **Interactive Mode**: Requires user file selection at each stage
+	- **Adaptive Mode** (default): Discover all paths, unless a container has more files than the Adaptive Container Threshold, which will put it in Interactive to preserve performance.
 
 	**Basic Usage:**
 
@@ -1013,8 +1019,9 @@ class TransformSession:
 		         additional parameters, or if an error occurred during transformation.
 		:rtype: bool
 
-		In **Full Mode** (default), automatically processes the entire container tree.
+		In **Full Mode**, automatically processes the entire container tree.
 		In **Interactive Mode**, processes one stage at a time, returning ``False`` when user input is needed.
+		In **Adaptive Mode** (default), processes like Full mode, except that a container with more files than ``files.container.adaptiveThreshold`` is processed like Interactive.
 		In **Disabled Mode**, immediately returns ``True`` without processing.
 
 		Common reasons for returning ``False``:

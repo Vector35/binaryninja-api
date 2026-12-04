@@ -141,15 +141,16 @@ Binary Ninja includes built-in support for the following container formats:
 
 #### Container Detection Modes
 
-Binary Ninja offers three container detection modes, configurable via the [`files.container.mode`](settings.md#files.container.mode) setting:
+Binary Ninja offers four container detection modes, configurable via the [`files.container.mode`](settings.md#files.container.mode) setting:
 
-- **Full** (default): Automatically discovers all nested paths and builds a complete context tree before requesting user selection. This mode provides the most complete view of the container structure upfront.
+- **Full**: Automatically discovers all nested paths and builds a complete context tree before requesting user selection. This mode provides the most complete view of the container structure upfront. Performance may suffer on massive filesystems and containers.
 - **Interactive**: Requires user interaction at each level of the container hierarchy. This mode is useful when working with deeply nested containers or when you want more control over the extraction process.
+- **Adaptive** (default): Works like Full, but a container with more files than [`files.container.adaptiveThreshold`](settings.md#files.container.adaptiveThreshold) is treated like Interactive to preserve performance. Its files are listed and unpacked when you open them.
 - **Disabled**: Opens the file as-is without attempting to unwrap container formats.
 
 #### Working with Containers
 
-When you open a container file in Full or Interactive mode, the Container Browser dialog displays:
+When you open a container file in Full, Adaptive or Interactive mode, the Container Browser dialog displays:
 
 - **Name**: The file or entry name within the container
 - **Type**: The detected format
@@ -186,7 +187,7 @@ This virtual path is also stored in the file's metadata for the 'Raw' BinaryView
 
 The following settings control Container Browser behavior:
 
-- [`files.container.mode`](settings.md#files.container.mode): Controls container detection mode (Full/Interactive/Disabled)
+- [`files.container.mode`](settings.md#files.container.mode): Controls container detection mode (Full/Adaptive/Interactive/Disabled)
 - [`files.container.autoOpen`](settings.md#files.container.autoOpen): Automatically opens files when there is exactly one extraction path with no required input
 - [`files.container.defaultPasswords`](settings.md#files.container.defaultPasswords): List of passwords to attempt for encrypted containers
 

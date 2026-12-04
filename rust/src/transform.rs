@@ -625,6 +625,9 @@ unsafe impl CoreArrayProviderInner for TransformContext {
 ///   transform the inputs rather than transforming all at once.
 /// - [`TransformSessionMode::TransformSessionModeFull`] The session will exhaust all processable
 ///   contexts, or in other words, processing all at once.
+/// - [`TransformSessionMode::TransformSessionModeAdaptive`] The session will discover all paths, unless a
+///   container has more files than the `files.container.adaptiveThreshold` setting, which will put it in
+///   Interactive to preserve performance.
 pub struct TransformSession {
     handle: *mut BNTransformSession,
 }

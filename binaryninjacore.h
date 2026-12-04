@@ -37,7 +37,7 @@
 // Current ABI version for linking to the core. This is incremented any time
 // there are changes to the API that affect linking, including new functions,
 // new types, or modifications to existing functions or types.
-#define BN_CURRENT_CORE_ABI_VERSION 198
+#define BN_CURRENT_CORE_ABI_VERSION 199
 
 // Minimum ABI version that is supported for loading of plugins. Plugins that
 // are linked to an ABI version less than this will not be able to load and
@@ -476,7 +476,8 @@ extern "C"
 	{
 		TransformSessionModeDisabled = 0,   // Open the root file as-is (no unwrapping)
 		TransformSessionModeFull = 1,       // Discover all paths (build the full context tree)
-		TransformSessionModeInteractive = 2 // Interactively request selection at each level of the container hierarchy
+		TransformSessionModeInteractive = 2, // Interactively request selection at each level of the container hierarchy
+		TransformSessionModeAdaptive = 3    // Discover all paths, unless a container has more files than the Adaptive Container Threshold, which will put it in Interactive to preserve performance.
 	};
 
 	BN_ENUM(uint8_t, BNTransformResult)

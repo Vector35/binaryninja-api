@@ -385,6 +385,7 @@ The following settings are specific to Binary Views. To access these settings, y
 |extensionManager|Official Plugin Repository|Whether the official plugin repository is enabled|`boolean`|`True`|[`SettingsUserScope`]|<a id='extensionManager.officialRepo'>extensionManager.officialRepo</a>|
 |extensionManager|Unofficial 3rd Party Plugin Repository URLs|Specify URLs of third party plugin repositories|`array`|`[]`|[`SettingsUserScope`]|<a id='extensionManager.unofficialUrls'>extensionManager.unofficialUrls</a>|
 |extensionManager|Use Short URL|When enabled, will use a shortened URL for package installation which contributes to total install counts.|`boolean`|`True`|[`SettingsUserScope`]|<a id='extensionManager.useShortUrl'>extensionManager.useShortUrl</a>|
+|files.container|Adaptive Container Threshold|In Adaptive container mode, a container listing more files than this is Interactive: its files are unpacked when requested.|`number`|`1000`|[`SettingsProjectScope`, `SettingsUserScope`]|<a id='files.container.adaptiveThreshold'>files.container.adaptiveThreshold</a>|
 |files.container|Auto-Open Single Container Path|Automatically open if there is exactly one path with no required input; otherwise request interactive selection/parameters.|`boolean`|`True`|[`SettingsProjectScope`, `SettingsUserScope`]|<a id='files.container.autoOpen'>files.container.autoOpen</a>|
 |files.container|Default Container Passwords|List of passwords to attempt when opening password-protected containers. Passwords are tried in order before prompting the user.|`array`|`["infected", "password", "123456", "admin", "test", "secret", "flare", "hackthebox", "crackmes.de", "crackmes.one"]`|[`SettingsProjectScope`, `SettingsUserScope`]|<a id='files.container.defaultPasswords'>files.container.defaultPasswords</a>|
 |files.container|Excluded Container Transforms|List of container transforms to skip during automatic container detection when opening files. Excluded transforms will not be recognized as containers, causing affected files to fall through to the standard Binary View loading path. Can be overridden per-session via load options.|`array`|`[]`|[`SettingsProjectScope`, `SettingsUserScope`]|<a id='files.container.excludedTransforms'>files.container.excludedTransforms</a>|
@@ -410,10 +411,11 @@ The following settings are specific to Binary Views. To access these settings, y
 | | | |`enum`|`IMG4`| | |
 | | | |`enum`|`LZFSE`| | |
 | | | |`enum`|`Universal`| | |
-|files.container|Container Detection Mode|Controls how nested container formats are detected and handled when opening files.|`string`|`Full`|[`SettingsProjectScope`, `SettingsUserScope`]|<a id='files.container.mode'>files.container.mode</a>|
+|files.container|Container Detection Mode|Controls how nested container formats are detected and handled when opening files.|`string`|`Adaptive`|[`SettingsProjectScope`, `SettingsUserScope`]|<a id='files.container.mode'>files.container.mode</a>|
 | | | enum: Open the root file as-is (no unwrapping).|`enum`|`Disabled`| | |
-| | | enum: Discover all paths (build the full context tree) before requesting selection.|`enum`|`Full`| | |
+| | | enum: Discover all paths (build the full context tree) before requesting selection. Performance may suffer on massive filesystems and containers.|`enum`|`Full`| | |
 | | | enum: Interactively require selection at each level of the container hierarchy.|`enum`|`Interactive`| | |
+| | | enum: Discover all paths, unless a container has more files than the Adaptive Container Threshold, which will put it in Interactive to preserve performance.|`enum`|`Adaptive`| | |
 |files.elf|Enable ARM BE8 binary detection|Enable ARM BE8 binary detection for mixed little/big endianness for code/data|`boolean`|`True`|[`SettingsUserScope`]|<a id='files.elf.detectARMBE8Binary'>files.elf.detectARMBE8Binary</a>|
 |files.elf|Maximum ELF Section Header Count|Maximum number of entries to include in section header array|`number`|`100`|[`SettingsResourceScope`, `SettingsUserScope`]|<a id='files.elf.maxSectionHeaderCount'>files.elf.maxSectionHeaderCount</a>|
 |files.elf|Override x86 ELF endianness|Automatically override endianness to little-endian for x86/x86_64 ELF files (useful for obfuscated binaries)|`boolean`|`True`|[`SettingsUserScope`]|<a id='files.elf.overrideX86Endianness'>files.elf.overrideX86Endianness</a>|

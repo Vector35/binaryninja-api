@@ -272,6 +272,8 @@ For interactive testing in the UI:
    - Opens your container and shows all extracted files immediately
 2. **Interactive Mode**: Settings → `files.container.mode` → "Interactive"
    - Requires clicking through each level of the container hierarchy
+3. **Adaptive Mode**: Settings → `files.container.mode` → "Adaptive"
+   - Discover all paths, unless a container has more files than the Adaptive Container Threshold, which will put it in Interactive to preserve performance.
 
 ## API Reference
 

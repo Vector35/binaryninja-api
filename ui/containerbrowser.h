@@ -121,6 +121,7 @@ class BINARYNINJAUIAPI ContainerBrowser : public QDialog
 	bool requiresPassword(TransformContextRef context);
 	bool requiresExtraction(TransformContextRef context);
 	void extractItem(TransformContextRef context);
+	void processWithTreeFrozen(TransformContextRef context);
 	void expandContainers(const QModelIndex& parent = {});
 	void rememberExpandedFolders(const QModelIndex& parent = {});
 	void exportItem(TransformContextRef context);

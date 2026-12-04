@@ -20,6 +20,7 @@ public:
 	};
 
 	explicit ContainerOpenRequest(const std::string& path, bool forceContainerBrowser = false);
+	~ContainerOpenRequest();
 
 	TransformSessionRef session() const { return m_session; }
 

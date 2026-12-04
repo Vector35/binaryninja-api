@@ -227,330 +227,86 @@ As you can see from the above code, labels are really just used internally and a
 
 ### Architectural exception emission
 
-Architecture lifters can emit an exception without selecting an ABI:
-
-```cpp
-il.AddInstruction(il.Exception(discriminator, immediate));
-```
+`LLIL_EXCEPTION` records an architectural event without selecting an ABI. Its
+`discriminator` identifies the event kind; `immediate` holds the instruction's value.
+Both operands are unsigned 64-bit integers, and the immediate defaults to zero.
 
 ```python
 il.append(il.exception(discriminator, immediate=immediate))
 ```
 
-Rust lifters use `il.exception_with_immediate(discriminator, immediate).append()`. With
-`BNLowLevelILAddExpr`, pass the discriminator in operand 0 and the immediate in operand 1,
-with size, flags, and the remaining operands zero. The one-argument builders supply an
-immediate of zero.
+Report the same pair in instruction info as a `ModeledExceptionBranch`, using
+`branchTarget` for the discriminator and `branchImmediate` for the immediate, so native
+control-flow analysis uses the exception model.
 
-The discriminator identifies the architecture-defined event for platform model and
-calling-convention selection. The immediate carries the instruction's unsigned value.
-C++ exposes `GetDiscriminator()` and `GetImmediate()`, Python exposes `.discriminator`
-and `.immediate`, and Rust exposes both fields on lifted operations. Both integers survive
-copying, SSA translation, and lowering to a syscall with architectural provenance.
-
-Platforms register declarative exception rules using `SetExceptionModel` (C++),
-`set_exception_model` (Python), or `BNSetPlatformExceptionModel` (C). A rule matches when both
-`(discriminator & mask) == rule.discriminator` and `(immediate & immediate_mask) == rule.immediate`.
-The rule with the most set bits across both masks wins. Overlapping rules with equal
-specificity are rejected. Registering the same operands and masks replaces the rule.
-In Python, omit `immediate` to match every immediate, or pass `immediate=n` to
-match that value exactly. Use `immediate_mask` to match selected bits. Both matches and misses are cached
-in core, with a bounded cache invalidated whenever rules change. No platform callback or
-Python invocation is needed for analysis lookups.
-
-A rule selects `TrapExceptionModel`, `BreakpointExceptionModel`, or `SystemCallExceptionModel`,
-a syscall namespace (only for service calls), and `ContinueAfterException` or
-`TerminateAfterException`. Namespace conventions are looked up when needed, so changing a
-convention does not leave a stale convention pointer in the exception cache. Register rules
-before analysis; after changing them, request function reanalysis to rebuild control flow and IL.
+Platform rules classify events as `TrapExceptionModel`, `BreakpointExceptionModel`, or
+`SystemCallExceptionModel` and select `ContinueAfterException` or `TerminateAfterException`.
+Service-call models also select a syscall namespace, which supplies a convention and
+service names/types. For example, an ARM platform can model HVC #0 as a firmware service:
 
 ```python
 from binaryninja.enums import ExceptionModelKind, ExceptionContinuation
 from binaryninja.platform import ExceptionModel
 
-# ARMv7 HVC -> the platform's registered hypervisor ABI in namespace 1.
+platform.register_system_call_namespace(1, "firmware",
+    platform.arch.calling_conventions["smccc32"])
 platform.set_exception_model(2,
     ExceptionModel(ExceptionModelKind.SystemCallExceptionModel, 1,
-        ExceptionContinuation.ContinueAfterException))
+        ExceptionContinuation.ContinueAfterException), immediate=0)
 ```
 
-ARMv7, Thumb-2, and AArch64 use kinds 1 for SVC, 2 for HVC, 3 for SMC, and 4
-for BKPT or BRK. The second operand holds the decoded instruction immediate.
-For example, `hvc #7` emits `LLIL_EXCEPTION(2, 7)`. Instruction info reports
-the same pair via `ModeledExceptionBranch`, with the kind in `branchTarget` and
-the immediate in `branchImmediate`. C++ lifters use `AddExceptionBranch(kind, immediate)`.
-When migrating platform rules that used `(kind << 32) | immediate`, pass the kind as
-the discriminator and supply the immediate separately. For a family-wide rule, pass
-only the kind. For a zero-only rule, pass `immediate=0`.
-
-Basic-block analysis resolves each instruction's `ModeledExceptionBranch` through the function's effective
-exception model, without lifting temporary LLIL. Platform-dependent control flow for exceptions inside
-Thumb IT streams is not modeled in this implementation.
-
-ARMv7 standalone platforms install defaults that concrete platforms snapshot on creation:
-SVC, HVC, and SMC are continuing opaque traps for every immediate, including zero;
-BKPT is a terminating breakpoint. The architecture does not assign service namespaces
-or calling conventions. Both endian variants of ARMv7 and Thumb-2 register one
-`smccc32` convention for explicit platform or instruction use. Linux ARM platforms
-explicitly select the namespace-0 service model and Linux syscall convention for SVC. Legacy `LLIL_SYSCALL`, `LLIL_BP`, and
-`LLIL_TRAP` retain their existing behavior.
-
-On x86, `HLT` emits `LLIL_EXCEPTION(0xf4, 0)`. Bare x86 platforms register a continuing
-trap so analysis can follow execution after an interrupt wakes the processor. Kernel platforms
-inherit that rule. User-space platforms should set `TerminateAfterException` for `HLT`
-because executing it outside ring 0 raises a general-protection fault.
-
-The AArch32 convention follows the current SMCCC 1.2+ profile in Arm DEN0028 section 2.6:
-`r0` carries the complete 32-bit Function Identifier, `r1-r7` carry arguments, and
-`r0-r7` can contain up to eight result words. `r4-r7` must be preserved unless the
-service defines results there. Without a service definition, analysis conservatively
-treats every possible result register as modified. `r8-r14` and SIMD/FP state are
-preserved. The convention supplies register-only argument layouts and supports composite
-results of up to 32 bytes without hidden return pointers or stack arguments.
-It is excluded from ordinary function calling-convention heuristics. Fast and yielding
-calls use the same register convention. AArch32 does not support the 64-bit convention
-selected by the Function Identifier's bit 30.
-
-AArch64 also exposes `smccc32` for both HVC #0 and SMC #0, using W0-W7, and `smccc64`
-for those same instructions, using W0 for the Function Identifier and X1-X17 for payloads.
-Its possible results span W0-W7 or X0-X17 respectively. The convention API uses backing
-X-register storage with typed layouts for narrow values. Bare AArch64 uses the same opaque
-exception policy as ARMv7, with BRK as its terminating breakpoint.
-
-SMCCC requires instruction immediate zero for compliant calls, but zero
-alone does not establish that SMCCC applies. A platform that knows its environment uses
-SMCCC can explicitly register namespaces and exact exception models:
-
-```python
-# IDs 1 and 2 are choices made by this platform, not architecture reservations.
-for namespace, kind, name, convention in [
-    (1, 2, "hvc", "smccc32"),
-    (2, 3, "smc", "smccc32"),
-]:
-    platform.register_system_call_namespace(namespace, name,
-        platform.arch.calling_conventions[convention])
-    platform.set_exception_model(kind,
-        ExceptionModel(ExceptionModelKind.SystemCallExceptionModel, namespace,
-            ExceptionContinuation.ContinueAfterException), immediate=0)
-```
-
-Other ABIs can select different conventions, discriminator matches, and continuation
-policies. The instruction immediate is independent of the SMCCC Function Identifier in `r0`. Concrete platforms inherit any explicitly
-registered nonzero namespaces from the standalone platform before installing its exception
-rules; namespace 0 remains controlled by the existing syscall APIs. Changing semantic
-rules requires reanalysis of existing functions.
+Rules match the discriminator and optional immediate, with the most specific match winning.
+Omit `immediate` to match all values; use `immediate=n` for an exact match or
+`immediate_mask` for selected bits. Register semantic rules before analysis and reanalyze
+existing functions after changing them.
 
 ### Lowering modeled service calls
 
-Architecture plugins continue to emit `LLIL_EXCEPTION(discriminator, immediate)` in lifted IL.
-During lifted-to-LLIL conversion, before SSA construction, the core resolves the platform
-model and any eligible instruction-specific ABI override. Events modeled as services,
-and opaque events with an explicitly selected ABI, become `LLIL_SYSCALL` with an optional
-resolved syscall context. Syscall SSA construction and the ordinary MLIL/HLIL syscall
-paths then handle their parameters, return values, and register/memory effects. They do
-not reclassify the architectural exception at each IL level.
+During lifted-to-LLIL conversion, service-modeled exceptions and opaque exceptions with
+a selected ABI become `LLIL_SYSCALL`. Normal syscall analysis then handles arguments,
+results, and register/memory effects through SSA, MLIL, and HLIL.
 
-The context records the originating platform, service namespace, selected convention,
-argument-recovery policy, and optional architectural kind and immediate. Namespace
-selection is independent of an instruction-specific convention override. Assigning an
-ABI to an opaque trap does not create a service namespace or enable service-table lookup.
-An explicit terminating model is materialized as `LLIL_SYSCALL` followed by `LLIL_NORET`
-on the event-taking path; independently reachable code is retained.
+The instruction's `system_call_context` records its platform, namespace, convention, and
+architectural origin. This context survives copying and SSA translation; it is metadata,
+not a runtime argument. Selecting an ABI for an opaque exception does not enable service
+lookup or change its continuation policy.
 
-Contexts are local to an IL graph and copied/remapped with the instruction, including
-through SSA and cross-function copies. They are not encoded as raw calling-convention
-pointers or recovered solely from instruction addresses. `GetSystemCallContext` (C++),
-`system_call_context` (Python/Rust), and the C getters expose the resolved descriptor.
-Architectural display rules still allow a lowered syscall to render as `hvc(...)`,
-`smc(...)`, or a platform-specific name.
-
-Existing architecture plugins may continue to emit `IL_SYSCALL`, `IL_TRAP`, and `IL_BP`
-directly. Their opcodes, builder entry points, and instruction structure sizes are
-unchanged. A syscall without the `ILHasSystemCallContext` marker uses the legacy
-namespace-0/platform-convention behavior, regardless of unused operand contents.
-Context-aware builders opt in explicitly; for example, Python accepts
-`il.system_call(context=SystemCallContext(...))` while preserving the existing positional
-location argument. The context is metadata, not a runtime syscall argument.
-
-Non-service exceptions without an assigned ABI retain their exception operations and
-discriminators, including their modeled continuation behavior. Legacy trap/breakpoint
-operations are never reinterpreted. Function exception-origin queries remain available
-after service lowering and database reload; resolved IL contexts are rebuilt when IL is
-regenerated, while user ABI overrides are persisted by architecture/convention name.
-
-For individually reported exception events, basic-block analysis and exception IL analysis
-consult the same cached rule resolver.
-Unknown exceptions conservatively terminate. Model continuation does not change the
-meaning of legacy `TRAP` or `BP`. A service exception obtains its register effects,
-argument layout, and namespace-qualified service name/type from its resolved syscall
-context. Existing calling-convention fallbacks and parameter heuristics remain unchanged
-for directly emitted, context-free `SYSCALL`.
-
-The existing IL layouts and opcode numbers are preserved. Exception SSA forms have their
-own effect operands and retain both architectural operands. `GetExceptionModelAt`
-(C++), `get_exception_model_at` (Python), and `exception_model_at` (Rust) expose a function
-instruction's resolved model. Exception origins are saved with function analysis and
-restored on database reload.
+Opaque exceptions without an ABI remain exception operations. Unknown exceptions
+conservatively terminate, and terminating syscall models produce `LLIL_NORET`.
+Directly emitted legacy `LLIL_SYSCALL`, `LLIL_TRAP`, and `LLIL_BP` retain their existing
+behavior; context-free syscalls use namespace 0 and the platform syscall convention.
 
 ### Breakpoint continuation setting
 
-`analysis.exceptions.breakpointContinuation` controls fallthrough for exceptions whose
-resolved model is `BreakpointExceptionModel`:
+`analysis.exceptions.breakpointContinuation` controls fallthrough for modeled breakpoints:
 
-- `default` (the default): inherit the platform's continuation policy.
-- `continue`: allow analysis to continue after the breakpoint.
-- `stop`: stop fallthrough analysis at the breakpoint.
+- `default`: use the platform's continuation policy.
+- `continue`: continue analysis after the breakpoint.
+- `stop`: stop fallthrough at the breakpoint.
 
-The setting supports user defaults and binary-local overrides. It changes native
-basic-block discovery, linear sweep, and LLIL/MLIL/HLIL control flow consistently without
-changing the platform's registered rules, exception kind, discriminator, presentation, or
-calling convention.
-
-Changing the setting in the UI reanalyzes the binary. Scripts should explicitly reanalyze
-existing functions after changing it:
-
-```python
-from binaryninja import Settings
-
-Settings().set_string("analysis.exceptions.breakpointContinuation", "continue", bv)
-bv.reanalyze()
-bv.update_analysis_and_wait()
-```
-
-Function `GetExceptionModel` / `get_exception_model` / `exception_model` resolve an exception operand pair using the
-function's analysis settings, even before its exception-origin cache is populated.
-`GetExceptionModelAt` / `get_exception_model_at` expose the same effective model at a
-known instruction address. Platform model queries continue to return the unmodified rules.
+This affects only `BreakpointExceptionModel`, not legacy `LLIL_BP` or registered platform
+rules. UI changes trigger reanalysis; scripts must request reanalysis after changing it.
 
 ### Instruction-specific calling conventions
 
-In graph or linear view, right-click an opaque exception and choose **Convert to System Call...**.
-Select the calling convention to use at that instruction. After reanalysis, the site appears
-as a syscall. To change its ABI, choose **Set System Call Calling Convention...**.
-For modeled instructions, the chooser lists conventions registered as eligible for the
-architectural kind and immediate. For legacy syscalls, it offers compatible registered
-conventions on the instruction's architecture. ARMv7 and Thumb (both byte orders) allow
-`smccc32` on both HVC #0 and SMC #0, and `linux-syscall` only on
-the SVC family. Other conventions require explicit eligibility registration. Exclusion
-from automatic function-convention heuristics does not exclude explicit exception selection.
-**Use Platform Default** clears the override. If the platform models the site as an opaque
-exception, reanalysis restores that exception. The syscall context-menu action
-is hidden when fewer than two conventions are available, unless an existing override can
-be cleared. The reset-to-default entry does not count as another convention. An opaque
-exception can still select its first ABI even when only one convention is eligible.
+Right-click an exception and choose **Convert to System Call...**, or use
+**Set System Call Calling Convention...** on a syscall. Modeled exceptions offer only
+conventions registered as eligible for that instruction's discriminator and immediate.
+**Use Platform Default** clears the override.
 
-Architecture plugins register eligibility separately from ordinary calling conventions:
+Architecture plugins register eligibility during initialization. To select an eligible,
+already registered convention in Python:
 
 ```python
-for kind in (2, 3):
-    arch.register_exception_calling_convention(arch.calling_conventions["smccc32"], kind, immediate=0)
-arch.register_exception_calling_convention(arch.calling_conventions["linux-syscall"],
-    1)
-eligible = arch.get_eligible_exception_calling_conventions(discriminator, immediate)
-```
-
-Eligibility rules use the same two masks as platform exception models. By default
-they match the kind exactly and accept any immediate. Multiple rules for one convention are ORed, duplicate registrations
-are idempotent, and query lists contain each convention once. Registration requires an
-already registered convention on the same architecture with integer argument registers
-and an integer return register. Rules are stored natively, so lookups invoke no Python
-callbacks. `is_exception_calling_convention_eligible` checks one convention;
-`unregister_exception_calling_convention` removes one rule. Register these rules during
-plugin initialization; they are not stored in the database. After removing a rule, request
-reanalysis to rebuild existing IL. Stored overrides without a matching rule are inactive
-and can still be cleared. Eligibility does not automatically assign any convention and
-does not alter platform namespace models or ordinary function/call-site convention selection.
-The core instruction-override setter enforces the same rules as the menu.
-Function `SetUserSystemCallCallingConvention` / `set_user_system_call_calling_convention`
-also apply to legacy syscalls. Clearing the override restores the platform default and
-removes any context that was introduced solely by that override. The original exception
-override APIs remain supported.
-
-LLIL SSA conservatively retains all candidate register inputs described by an exception
-convention. Register capacity alone does not establish service arity. Untyped exception
-argument recovery uses the ordinary evidence-based heuristics by default, including for
-Linux and Apple syscall conventions; unsupported trailing entry values are discarded from
-higher IL without changing the raw LLIL dependencies. A known service prototype determines
-argument count and types.
-
-Profiles may explicitly enable full-input forwarding before analysis with
-`CallingConvention::SetExceptionArgumentForwarding(true)` (C++),
-`BNSetExceptionArgumentForwarding` (C), or `set_exception_argument_forwarding` on the Rust
-core convention. Python custom conventions declare `exception_argument_forwarding = True`;
-core convention wrappers expose the same property. Reanalyze existing functions after
-changing a profile's policy. SMCCC and Samsung uH enable this policy, so an `hvc; ret`
-wrapper can forward incoming registers without local assignments. It only affects untyped
-exception argument recovery, and a known service prototype takes precedence.
-Non-SSA LLIL still shows only the exception discriminator's presentation; recovered
-arguments appear in higher IL forms.
-
-The choice applies only to that instruction in that function. It takes precedence over
-the platform namespace's convention and supplies argument locations and register effects
-even when the platform models the exception as an opaque trap. It does not register a
-namespace, infer a service name, or change the platform's continuation policy. Other
-instructions with the same discriminator remain unchanged. Overrides are saved in the
-analysis database and support undo/redo.
-
-```python
-function.set_user_exception_calling_convention(address,
-    function.arch.calling_conventions["smccc32"])
-bv.update_analysis_and_wait()
-
-# Restore inheritance from the platform.
-function.set_user_exception_calling_convention(address, None)
+arch.register_exception_calling_convention(cc, discriminator, immediate=0)
+function.set_user_exception_calling_convention(address, cc)
 bv.update_analysis_and_wait()
 ```
 
-`get_user_exception_calling_convention` returns only the explicit override;
-`get_exception_calling_convention_at` returns the effective convention. The existing
-`get_exception_model_at` still returns the platform's categorization, namespace, and
-continuation policy. `get_exception_operands_at(address)` returns the architectural pair even for
-sites without a model. `get_exception_discriminator_at(address)` returns just the kind. C, C++, and Rust expose corresponding function APIs.
-
-### Exception display rules
-
-Platforms can name exception operations independently of their semantic models. Display
-rules use the same two-operand matching and specificity rules as exception models,
-with a separate bounded native cache. They do not change calling conventions, continuation,
-IL operands, or the discriminator. No Python callback runs during rendering.
-
-```python
-# Show the architectural immediate for every HVC instruction.
-platform.set_exception_display(2, name="hvc", value_mask=0xffffffffffffffff,
-    value_from_immediate=True)
-
-# One platform-specific event: omit the discriminator from the displayed operands.
-platform.set_exception_display(4, name="warn_once", immediate=0x42)
-```
-
-`value_mask=None` (the default) omits the displayed discriminator. Otherwise the first
-displayed value is `(discriminator & value_mask) >> value_shift`, with shifts from 0 to 63.
-With `value_from_immediate=True`, the mask and shift apply to the immediate instead.
-Set `show_immediate=True` to display the separate immediate, including zero.
-A zero mask displays zero; it is distinct from omitting the value. The matching mask and
-value-extraction mask are independent. Ordinary IL arguments, outputs, and SSA memory
-annotations continue to render normally. Service names are still resolved using the
-exception model's namespace.
-
-ARMv7 standalone platforms register `svc`, `hvc`, `smc`, and `bkpt` display defaults that
-show the instruction immediate. Concrete platforms snapshot those defaults on
-creation, and can replace a family or override an exact event. Raw LLIL without a function
-owner uses the architecture's standalone display rules. An unmatched event retains the
-`exception(0x...)` fallback, including the full unsigned discriminator and any nonzero immediate.
-
-The same rules apply to LLIL, SSA, MLIL (including untyped forms), HLIL, pseudo-C, and
-pseudo-Rust. Existing IL objects pick up display changes on their next render; refresh the
-view to display the new text. Function reanalysis is unnecessary for presentation changes.
-Read both raw operands through the instruction's `discriminator` and `immediate` properties.
-
-Python exposes `get_exception_display`, `remove_exception_display`, and the owned
-`exception_displays` list. C/C++ provide the corresponding platform get/set/remove/list
-APIs. C getter/list results own their names and must be released using
-`BNFreeExceptionDisplay` or `BNFreeExceptionDisplayRuleList`; setters copy input names.
-Rust exposes owned `ExceptionDisplay` and `ExceptionDisplayRule` structs and platform
-registry methods. Display and semantic rules are registered again by the platform plugin
-when it initializes; display rules are not stored in the analysis database.
-
+Pass `None` to clear the override. A selection takes precedence over the service prototype
+and namespace convention, but does not change the namespace or continuation policy.
+Overrides apply only to that instruction in that function, are saved in the database,
+and support undo/redo. Eligibility registration alone does not select an ABI.
 
 ### The Arithmetic & Logical Instructions
 

@@ -16,8 +16,6 @@ namespace Armv7Exception
 			{TrapExceptionModel, 0, ContinueAfterException}});
 		platform->SetExceptionModel({Smc, UINT64_MAX,
 			{TrapExceptionModel, 0, ContinueAfterException}});
-		// Even immediate zero does not establish an ABI. Platforms must explicitly
-		// select SMCCC (or a different convention) when the execution environment is known.
 		platform->SetExceptionModel({Breakpoint, UINT64_MAX,
 			{BreakpointExceptionModel, 0, TerminateAfterException}});
 	}

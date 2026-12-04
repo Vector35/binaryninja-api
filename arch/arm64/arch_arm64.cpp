@@ -2667,6 +2667,7 @@ class Arm64SmcccCallingConvention: public CallingConvention
 	bool m_wide;
 	uint32_t Count() const { return m_wide ? 18 : 8; }
 	uint32_t Width() const { return m_wide ? 8 : 4; }
+	uint32_t ArgumentRegister(size_t i) const { return (m_wide && i != 0 ? REG_X0 : REG_W0) + i; }
 
 public:
 	Arm64SmcccCallingConvention(Architecture* arch, bool wide):
@@ -2675,10 +2676,10 @@ public:
 
 	vector<uint32_t> GetIntegerArgumentRegisters() override
 	{
-		// Convention slots use backing registers so writes to X and W share SSA definitions.
+		// The Function Identifier is always W0. Only SMC64/HVC64 payloads use X registers.
 		vector<uint32_t> result;
 		for (uint32_t i = 0; i < Count(); i++)
-			result.push_back(REG_X0 + i);
+			result.push_back(ArgumentRegister(i));
 		return result;
 	}
 
@@ -2742,8 +2743,7 @@ public:
 		const vector<FunctionParameter>& params,
 		const std::optional<std::set<uint32_t>>& permittedRegs = std::nullopt) override
 	{
-		auto registers = GetIntegerArgumentRegisters();
-		if (params.size() > registers.size())
+		if (params.size() > Count())
 			return {};
 		vector<ValueLocation> result;
 		for (size_t i = 0; i < params.size(); i++)
@@ -2754,14 +2754,15 @@ public:
 				continue;
 			}
 			auto type = params[i].type.GetValue();
-			// The analysis service-ID operand uses the full register's inferred type.
-			// Service lookup interprets its low 32 bits as W0. Explicit types select narrow layouts.
+			// Typed locations refer to the backing SSA variable and specify the access width.
+			uint32_t reg = REG_X0 + i;
+			// A service prototype may override a convention that supplies a full-width ID.
 			uint32_t width = i == 0 ? 8 : Width();
 			if (!type || type->IsFloat() || type->GetWidth() == 0 || type->GetWidth() > width
-				|| (permittedRegs && !permittedRegs->count(registers[i])))
+				|| (permittedRegs && !permittedRegs->count(reg) && !permittedRegs->count(ArgumentRegister(i))))
 				return {};
 			ValueLocation location;
-			location.components.emplace_back(Variable::Register(registers[i]), 0, type->GetWidth());
+			location.components.emplace_back(Variable::Register(reg), 0, type->GetWidth());
 			result.push_back(location);
 		}
 		return result;

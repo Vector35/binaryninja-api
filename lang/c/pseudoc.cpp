@@ -2919,22 +2919,18 @@ void PseudoCFunction::GetExprTextInternal(const HighLevelILInstruction& instr, H
 			tokens.Append(KeywordToken, "syscall");
 			tokens.AppendOpenParen();
 			const auto operandList = instr.GetParameterExprs<HLIL_SYSCALL>();
-			vector<FunctionParameter> namedParams;
+			auto context = instr.GetSystemCallContext();
 			bool skipSyscallNumber = false;
-			if (GetFunction() && (operandList.size() > 0) && (operandList[0].operation == HLIL_CONST))
+			if (GetFunction() && (!context || context->serviceLookup) && operandList.size() > 0
+				&& operandList[0].operation == HLIL_CONST)
 			{
-				const auto platform = GetFunction()->GetPlatform();
+				const auto platform = context ? context->platform : GetFunction()->GetPlatform();
 				const auto view = GetFunction()->GetView();
 				if (platform)
 				{
 					const auto syscall = (uint32_t)operandList[0].GetConstant<HLIL_CONST>();
-					const auto syscallName = view->GetSystemCallName(platform, syscall);
-					if (settings && settings->GetCallParameterHints() != NeverShowParameterHints)
-					{
-						const auto functionType = view->GetSystemCallType(platform, syscall);
-						if (functionType && (functionType->GetClass() == FunctionTypeClass))
-							namedParams = functionType->GetParameters();
-					}
+					const uint32_t nameSpace = context ? context->nameSpace : 0;
+					const auto syscallName = view->GetSystemCallNameInNamespace(platform, nameSpace, syscall);
 					if (syscallName.length())
 					{
 						tokens.Append(TextToken, syscallName);

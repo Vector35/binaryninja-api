@@ -37,14 +37,14 @@
 // Current ABI version for linking to the core. This is incremented any time
 // there are changes to the API that affect linking, including new functions,
 // new types, or modifications to existing functions or types.
-#define BN_CURRENT_CORE_ABI_VERSION 197
+#define BN_CURRENT_CORE_ABI_VERSION 198
 
 // Minimum ABI version that is supported for loading of plugins. Plugins that
 // are linked to an ABI version less than this will not be able to load and
 // will require rebuilding. The minimum version is increased when there are
 // incompatible changes that break binary compatibility, such as changes to
 // existing types or functions.
-#define BN_MINIMUM_CORE_ABI_VERSION 197
+#define BN_MINIMUM_CORE_ABI_VERSION 198
 
 #define BN_DEMANGLER_MSVC "MS"
 #define BN_DEMANGLER_GNU3 "GNU3"
@@ -497,7 +497,7 @@ extern "C"
 		SystemCall = 5,
 		IndirectBranch = 6,
 		ExceptionBranch = 7,
-		ModeledExceptionBranch = 8, // branchTarget holds an opaque discriminator, not a code address
+		ModeledExceptionBranch = 8,
 		UnresolvedBranch = 127,
 		UserDefinedBranch = 128
 	};

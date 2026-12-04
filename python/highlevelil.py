@@ -3253,16 +3253,18 @@ class HighLevelILFunction:
 		:param HighLevelILInstruction original: the original IL Instruction you want to copy
 		:return: The index of the newly copied expression
 		"""
-		return self.expr(
-			original.operation,
-			original.raw_operands[0],
-			original.raw_operands[1],
-			original.raw_operands[2],
-			original.raw_operands[3],
-			original.raw_operands[4],
-			original.size,
-			original.source_location
+		index = self.expr(
+			original.operation, *original.core_operands, size=original.size,
+			source_location=original.source_location
 		)
+		if original.core_instr.attributes & ILInstructionAttribute.ILHasExceptionOperandPair:
+			operands = core.BNHighLevelILGetExceptionOperands(original.function.handle, original.expr_index)
+			core.BNHighLevelILSetExceptionOperands(self.handle, index, operands.discriminator, operands.immediate)
+		elif isinstance(original, Syscall):
+			context = original.system_call_context
+			if context is not None and not core.BNSetHighLevelILSystemCallContext(self.handle, index, context._to_core()):
+				raise ValueError('Invalid syscall context')
+		return index
 
 	def replace_expr(self, original: InstructionOrExpression, new: InstructionOrExpression) -> None:
 		"""

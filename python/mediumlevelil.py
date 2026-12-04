@@ -2296,6 +2296,14 @@ class MediumLevelILException(MediumLevelILInstruction):
 		return self._get_expr_list(2, 3)
 
 	@property
+	def vars_written(self) -> List[variable.Variable]:
+		return self.output
+
+	@property
+	def vars_read(self) -> List[Union[variable.Variable, SSAVariable]]:
+		return [var for param in self.params for var in param.vars_read]
+
+	@property
 	def detailed_operands(self) -> List[Tuple[str, MediumLevelILOperandType, str]]:
 		return [
 			('discriminator', self.discriminator, 'int'),
@@ -4351,16 +4359,18 @@ class MediumLevelILFunction:
 		:param MediumLevelILInstruction original: the original IL Instruction you want to copy
 		:return: The index of the newly copied expression
 		"""
-		return self.expr(
-			original.operation,
-			original.raw_operands[0],
-			original.raw_operands[1],
-			original.raw_operands[2],
-			original.raw_operands[3],
-			original.raw_operands[4],
-			original.size,
-			original.source_location
+		index = self.expr(
+			original.operation, *original.raw_operands, size=original.size,
+			source_location=original.source_location
 		)
+		if original.instr.attributes & ILInstructionAttribute.ILHasExceptionOperandPair:
+			operands = core.BNMediumLevelILGetExceptionOperands(original.function.handle, original.expr_index)
+			core.BNMediumLevelILSetExceptionOperands(self.handle, index, operands.discriminator, operands.immediate)
+		elif isinstance(original, Syscall):
+			context = original.system_call_context
+			if context is not None and not core.BNSetMediumLevelILSystemCallContext(self.handle, index, context._to_core()):
+				raise ValueError('Invalid syscall context')
+		return index
 
 	def replace_expr(self, original: InstructionOrExpression, new: InstructionOrExpression) -> None:
 		"""
@@ -4483,6 +4493,18 @@ class MediumLevelILFunction:
 					params,
 					sub_expr_handler(expr.stack),
 					loc, context=expr.system_call_context
+				)
+			if expr.operation == MediumLevelILOperation.MLIL_EXCEPTION:
+				expr: MediumLevelILException
+				output = [sub_expr_handler(output) for output in expr.output_exprs]
+				params = [sub_expr_handler(param) for param in expr.params]
+				return dest.exception(expr.discriminator, output, params, loc, immediate=expr.immediate)
+			if expr.operation == MediumLevelILOperation.MLIL_EXCEPTION_UNTYPED:
+				expr: MediumLevelILExceptionUntyped
+				output = [sub_expr_handler(output) for output in expr.output_exprs]
+				params = [sub_expr_handler(param) for param in expr.params]
+				return dest.exception_untyped(
+					expr.discriminator, output, params, sub_expr_handler(expr.stack), loc, immediate=expr.immediate
 				)
 			if expr.operation == MediumLevelILOperation.MLIL_TAILCALL:
 				expr: MediumLevelILTailcall
@@ -6025,16 +6047,37 @@ class MediumLevelILFunction:
 		loc: Optional['ILSourceLocation'] = None, *, immediate: int = 0
 	) -> ExpressionIndex:
 		"""Build an exception retaining its architectural discriminator and explicit operands."""
+		return self._exception(discriminator, output, params, None, loc, immediate)
+
+	def exception_untyped(
+		self, discriminator: int, output: CallOutputList, params: List[ExpressionIndex], stack: ExpressionIndex,
+		loc: Optional['ILSourceLocation'] = None, *, immediate: int = 0
+	) -> ExpressionIndex:
+		"""Build an exception with an explicit stack expression for unresolved arguments."""
+		return self._exception(discriminator, output, params, stack, loc, immediate)
+
+	def _exception(
+		self, discriminator: int, output: CallOutputList, params: List[ExpressionIndex], stack: Optional[ExpressionIndex],
+		loc: Optional['ILSourceLocation'], immediate: int
+	) -> ExpressionIndex:
 		if not isinstance(discriminator, int) or not 0 <= discriminator <= 0xffffffffffffffff:
 			raise ValueError("Exception discriminator must be a uint64")
 		if not isinstance(immediate, int) or not 0 <= immediate <= 0xffffffffffffffff:
 			raise ValueError("Exception immediate must be a uint64")
+		output_list = self.add_operand_list(self._call_output_list(output))
+		param_list = self.add_operand_list(params)
+		if stack is None:
+			op = MediumLevelILOperation.MLIL_EXCEPTION
+			param_operands = (len(params), param_list)
+		else:
+			op = MediumLevelILOperation.MLIL_EXCEPTION_UNTYPED
+			param_expr = self.expr(MediumLevelILOperation.MLIL_CALL_PARAM, len(params), param_list, source_location=loc)
+			param_operands = (param_expr, stack)
 		expr = self.expr(
-			MediumLevelILOperation.MLIL_EXCEPTION,
+			op,
 			len(output),
-			self.add_operand_list(self._call_output_list(output)),
-			len(params),
-			self.add_operand_list(params),
+			output_list,
+			*param_operands,
 			discriminator,
 			size=0,
 			source_location=loc

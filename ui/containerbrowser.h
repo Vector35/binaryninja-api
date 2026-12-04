@@ -18,6 +18,7 @@
 
 class ContainerOpenRequest;
 class ImagePreviewLabel;
+class QTimer;
 
 class ContainerTreeModel : public QAbstractItemModel
 {
@@ -83,6 +84,8 @@ class AllColumnsFilterProxyModel : public QSortFilterProxyModel
 public:
 	explicit AllColumnsFilterProxyModel(QObject* parent = nullptr);
 
+	bool isFiltering() const { return !filterRegularExpression().pattern().isEmpty(); }
+
 protected:
 	bool filterAcceptsRow(int sourceRow, const QModelIndex& sourceParent) const override;
 };
@@ -97,6 +100,7 @@ class BINARYNINJAUIAPI ContainerBrowser : public QDialog
 	ContainerTreeModel* m_model;
 
 	QLineEdit* m_filter = nullptr;
+	QTimer* m_searchAfterTypingPause = nullptr;
 	QTreeView* m_tree = nullptr;
 	QSplitter* m_previewSplitter = nullptr;
 	QPlainTextEdit* m_preview = nullptr;
@@ -124,6 +128,8 @@ class BINARYNINJAUIAPI ContainerBrowser : public QDialog
 	void processWithTreeFrozen(TransformContextRef context);
 	void expandContainers(const QModelIndex& parent = {});
 	void rememberExpandedFolders(const QModelIndex& parent = {});
+	void applyFilterText();
+	void expandMatchesUpToRowLimit();
 	void exportItem(TransformContextRef context);
 	void promptForPassword(TransformContextRef context, bool tryCachedPassword = false);
 	void showContextMenu(const QPoint& position);

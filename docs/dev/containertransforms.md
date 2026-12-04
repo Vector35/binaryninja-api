@@ -182,14 +182,16 @@ if child.metadata_obj:
 
 ### Metadata Keys Binary Ninja Reads
 
-A container transform that lists the files of an archive can set this key on the metadata of its own context, the one whose children are the files:
+A container transform that lists the files of an archive can set these keys on the metadata of its own context, the one whose children are the files:
 
 | Key | Type | Read by | Meaning |
 |-----|------|---------|---------|
 | `load_on_request` | boolean | Transform sessions | When `true`, the files in `available_files` are listed but not requested automatically. A file is extracted when it is requested, for example when it is opened in the Container Browser, and files that were already extracted are not processed again. |
+| `path_separator` | string | Container Browser | Separates the folder names in the file names of the children, for example `/`. When set, the Container Browser splits each file name on it and shows the files in folders. |
 
 ```python
 context.metadata_obj["load_on_request"] = True
+context.metadata_obj["path_separator"] = "/"
 ```
 
 ## Testing Container Transforms

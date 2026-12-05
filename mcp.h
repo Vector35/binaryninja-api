@@ -530,12 +530,15 @@ public:
 */
 class UInt: public ValueParam<UInt, uint64_t>
 {
+	uint64_t m_minimum = 0;
 	std::optional<uint64_t> m_maximum;
 	bool m_clamp = false;
 
 public:
 	using ValueParam::ValueParam;
 
+	/*! Rejects smaller values. */
+	UInt& Minimum(uint64_t minimum);
 	/*! Rejects larger values. */
 	UInt& Maximum(uint64_t maximum);
 	/*! Silently reduces larger values to the maximum. */

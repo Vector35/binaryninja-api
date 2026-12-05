@@ -93,7 +93,7 @@ Use either `address` or `start`, not both. Use either `length` or `end`, not bot
 
 Entry point, segment, and section list tools are pagination-only; use their returned address, start, end, and length columns as output metadata.
 
-Large lists are paginated with `offset` and `limit`. Responses include `count`, `total`, `nextOffset`, and `truncated`; if `truncated` is true, call the same tool again with `offset` set to `nextOffset`.
+Large lists are paginated with `offset` and `limit`. Responses include `count`, `total`, `nextOffset`, and `truncated`; if `truncated` is true, call the same tool again with `offset` set to `nextOffset`. A page also ends early once its rows reach about 32 KB. The response then sets `truncatedBy` to `"bytes"`.
 
 Addresses in tool output are formatted as hexadecimal strings so clients do not lose precision when handling 64-bit addresses.
 

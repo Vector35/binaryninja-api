@@ -572,6 +572,13 @@ ArgumentResult<bool> Bool::Convert(ToolCall&, const rapidjson::Value& value, con
 }
 
 
+UInt& UInt::Minimum(uint64_t minimum)
+{
+	m_minimum = minimum;
+	return *this;
+}
+
+
 UInt& UInt::Maximum(uint64_t maximum)
 {
 	m_maximum = maximum;
@@ -591,7 +598,7 @@ UInt& UInt::ClampTo(uint64_t maximum)
 rapidjson::Value UInt::Schema(detail::Allocator& allocator) const
 {
 	rapidjson::Value schema = detail::TypeSchema("integer", allocator);
-	schema.AddMember("minimum", 0, allocator);
+	schema.AddMember("minimum", rapidjson::Value().SetUint64(m_minimum), allocator);
 	if (m_maximum)
 		schema.AddMember("maximum", rapidjson::Value().SetUint64(*m_maximum), allocator);
 
@@ -618,6 +625,12 @@ ArgumentResult<uint64_t> UInt::Convert(ToolCall&, const rapidjson::Value& value,
 		return bn::base::unexpected(MissingMessage());
 
 	uint64_t result = value.GetUint64();
+	if (result < m_minimum)
+	{
+		return bn::base::unexpected(
+			fmt::format("Invalid unsigned integer parameter '{}': Must be at least {}", m_name, m_minimum));
+	}
+
 	if (m_maximum && result > *m_maximum)
 	{
 		if (m_clamp)

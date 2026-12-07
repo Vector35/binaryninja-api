@@ -1578,7 +1578,8 @@ void save_state_map(const BinaryNinja::BinaryView* view) {
   free(buffer);
 
   BNBinaryViewStoreMetadata(view->m_object, "c166_state", state_metadata,
-                            false);
+                            static_cast<BNMetadataStoreFlag>(
+                                MetadataStorePersistent | MetadataStoreMarksAnalysisChanged));
 }
 
 void load_state_map(BinaryNinja::BinaryView* view) {

@@ -675,31 +675,43 @@ static void LoadStoreVector(
 	int element_size = arrangement.element / 8;
 	int element_count = (int)ArrangementLanes(arrangement);
 
-	int offset = 0;
 	if (lanes)
 		element_count = 1;
-	int lane = lanes ? OperandLaneIndex(oper0) : 0;
+	int laneStart = lanes ? OperandLaneIndex(oper0) : 0;
 	int rsize = element_size;
-	if (replicate)
-		// load first into temp register for replication
-		il.AddInstruction(il.SetRegister(rsize, LLIL_TEMP(0), il.Load(rsize, AccessAddress(il, oper1, offset))));
-	for (int j = 0; j < element_count; j++)
-	{
-		for (int i = 0; i < regs_n; ++i)
-		{
-			// Read each register from the list, because a list can wrap from v31 to v0.
-			uint32_t number = OperandRegisterAt(oper0, i) - REG_V0;
-			Register reg = LaneRegister(arrangement.element, number, lane + j);
 
-			ExprId eaddr = AccessAddress(il, oper1, offset);
-			if (is_load)
-				il.AddInstruction(il.SetRegister(rsize, reg, replicate ?
-					il.Register(rsize, LLIL_TEMP(0)) // replicate: already loaded
-					:
-					il.Load(rsize, eaddr))); // single-lane: do the load inline
-			else
-				il.AddInstruction(il.Store(rsize, eaddr, il.Register(rsize, reg)));
-			offset += rsize;
+	auto laneRegister = [&](auto reg, auto lane) {
+		// Read each register from the list, because a list can wrap from v31 to v0.
+		auto number = OperandRegisterAt(oper0, reg) - REG_V0;
+		return LaneRegister(arrangement.element, number, laneStart + lane);
+	};
+
+	if (replicate)
+	{
+		// Replication loads, then broadcasts to a register's active lanes.
+		for (int reg = 0; reg < regs_n; ++reg)
+		{
+			il.AddInstruction(il.SetRegister(rsize, LLIL_TEMP(0), il.Load(rsize, AccessAddress(il, oper1, reg * rsize))));
+			for (int lane = 0; lane < element_count; ++lane)
+			{
+				il.AddInstruction(il.SetRegister(rsize, laneRegister(reg, lane), il.Register(rsize, LLIL_TEMP(0))));
+			}
+		}
+	}
+	else
+	{
+		// Normal loads and stores go lane-by-lane across registers.
+		for (int lane = 0; lane < element_count; lane++)
+		{
+			for (int reg = 0; reg < regs_n; ++reg)
+			{
+				auto laneReg = laneRegister(reg, lane);
+				ExprId eaddr = AccessAddress(il, oper1, (lane * regs_n + reg) * rsize);
+				if (is_load)
+					il.AddInstruction(il.SetRegister(rsize, laneReg, il.Load(rsize, eaddr)));
+				else
+					il.AddInstruction(il.Store(rsize, eaddr, il.Register(rsize, laneReg)));
+			}
 		}
 	}
 

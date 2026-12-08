@@ -230,13 +230,18 @@ bool VariableIsObjCSuperStruct(const Variable& variable, Function& function)
 
 bool IsAssignmentToObjCSuperStructField(const HighLevelILInstruction& assignInstr, Function& function)
 {
-	// Check if this is an assignment to a field of the objc_super struct
+	// Check if this is an assignment to the objc_super struct or one of its fields
 	// Pattern: HLIL_ASSIGN { dest = HLIL_STRUCT_FIELD { source = HLIL_VAR { super }, }, field = ... }
 
 	if (assignInstr.operation != HLIL_ASSIGN)
 		return false;
 
 	const auto destExpr = assignInstr.GetDestExpr();
+
+	// The fields may also be initialized together: HLIL_ASSIGN { dest = HLIL_VAR { super }, src = ... }
+	if (destExpr.operation == HLIL_VAR)
+		return VariableIsObjCSuperStruct(destExpr.GetVariable<HLIL_VAR>(), function);
+
 	if (destExpr.operation != HLIL_STRUCT_FIELD)
 		return false;
 
@@ -572,6 +577,26 @@ void PseudoObjCFunction::GetExpr_IMPORT(const BinaryNinja::HighLevelILInstructio
 	PseudoCFunction::GetExpr_IMPORT(instr, tokens, settings, precedence, statement);
 }
 
+void PseudoObjCFunction::GetExpr_EXTERN_PTR(const BinaryNinja::HighLevelILInstruction& instr,
+	BinaryNinja::HighLevelILTokenEmitter& tokens, BinaryNinja::DisassemblySettings* settings,
+	BNOperatorPrecedence precedence, bool statement)
+{
+	// A class imported from another image is referenced through its external symbol. This is how a
+	// class reference appears once the load from its class reference slot has been resolved.
+	if (instr.GetOffset<HLIL_EXTERN_PTR>() == 0)
+	{
+		const auto constant = instr.GetConstant<HLIL_EXTERN_PTR>();
+		if (auto symbol = GetFunction()->GetView()->GetSymbolByAddress(constant))
+		{
+			if (symbol->GetShortName().rfind("_OBJC_CLASS_$_", 0) == 0
+				&& GetExpr_OBJC_CLASS(*symbol, constant, instr, tokens, settings, precedence, statement))
+				return;
+		}
+	}
+
+	PseudoCFunction::GetExpr_EXTERN_PTR(instr, tokens, settings, precedence, statement);
+}
+
 bool PseudoObjCFunction::ShouldSkipStatement(const BinaryNinja::HighLevelILInstruction& instr)
 {
 	// Skip statements that are compiler-generated artifacts of Objective-C runtime calls
@@ -581,6 +606,11 @@ bool PseudoObjCFunction::ShouldSkipStatement(const BinaryNinja::HighLevelILInstr
 	{
 	case HLIL_VAR_DECLARE:
 		if (VariableIsObjCSuperStruct(instr.GetVariable<HLIL_VAR_DECLARE>(), *GetFunction()))
+			return true;
+		break;
+	case HLIL_VAR_INIT:
+		// The declaration and field assignments may be folded into a single structure initializer
+		if (VariableIsObjCSuperStruct(instr.GetDestVariable<HLIL_VAR_INIT>(), *GetFunction()))
 			return true;
 		break;
 	case HLIL_ASSIGN:

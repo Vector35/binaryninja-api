@@ -2010,6 +2010,12 @@ bool MachoView::InitializeHeader(MachOHeader& header, bool isMainHeader, uint64_
 			semantics = ReadWriteDataSectionSemantics;
 		if (strncmp(header.sections[i].segname, "__DATA_CONST", sizeof(header.sections[i].segname)) == 0)
 			semantics = ReadOnlyDataSectionSemantics;
+		// Class and superclass references are bound by the loader and Objective-C runtime before the
+		// image's code runs, and code only reads them. Treat them like selector references, which are
+		// already read-only through their literal pointer section type.
+		if (strncmp(header.sections[i].sectname, "__objc_classrefs", sizeof(header.sections[i].sectname)) == 0
+			|| strncmp(header.sections[i].sectname, "__objc_superrefs", sizeof(header.sections[i].sectname)) == 0)
+			semantics = ReadOnlyDataSectionSemantics;
 		if (strncmp(header.sections[i].sectname, "__chain_starts", sizeof(header.sections[i].sectname)) == 0
 			&& header.sections[i].size < UINT32_MAX)
 		{

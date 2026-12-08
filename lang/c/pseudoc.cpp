@@ -2871,38 +2871,7 @@ void PseudoCFunction::GetExprTextInternal(const HighLevelILInstruction& instr, H
 		break;
 
 	case HLIL_EXTERN_PTR:
-		[&]() {
-			const int64_t val = instr.GetOffset<HLIL_EXTERN_PTR>();
-			if (val != 0)
-				tokens.AppendOpenParen();
-			tokens.AppendPointerTextToken(
-				instr, instr.GetConstant<HLIL_EXTERN_PTR>(), settings, AddressOfDataSymbols, precedence);
-			if (val != 0)
-			{
-				char valStr[32];
-				if (val >= 0)
-				{
-					tokens.Append(OperationToken, " + ");
-					if (val <= 9)
-						snprintf(valStr, sizeof(valStr), "%" PRIx64, val);
-					else
-						snprintf(valStr, sizeof(valStr), "0x%" PRIx64, val);
-				}
-				else
-				{
-					tokens.Append(OperationToken, " - ");
-					if (val >= -9)
-						snprintf(valStr, sizeof(valStr), "%" PRIx64, -val);
-					else
-						snprintf(valStr, sizeof(valStr), "0x%" PRIx64, -val);
-				}
-				tokens.Append(IntegerToken, valStr, val);
-				tokens.AppendCloseParen();
-			}
-
-			if (statement)
-				tokens.AppendSemicolon();
-		}();
+		GetExpr_EXTERN_PTR(instr, tokens, settings, precedence, statement);
 		break;
 
 	case HLIL_SYSCALL:
@@ -3204,6 +3173,42 @@ void PseudoCFunction::GetExpr_CONST_PTR(const BinaryNinja::HighLevelILInstructio
 {
 	tokens.AppendPointerTextToken(
 		instr, instr.GetConstant<HLIL_CONST_PTR>(), settings, AddressOfDataSymbols, precedence);
+	if (statement)
+		tokens.AppendSemicolon();
+}
+
+void PseudoCFunction::GetExpr_EXTERN_PTR(const BinaryNinja::HighLevelILInstruction& instr,
+	BinaryNinja::HighLevelILTokenEmitter& tokens, BinaryNinja::DisassemblySettings* settings,
+	BNOperatorPrecedence precedence, bool statement)
+{
+	const int64_t val = instr.GetOffset<HLIL_EXTERN_PTR>();
+	if (val != 0)
+		tokens.AppendOpenParen();
+	tokens.AppendPointerTextToken(
+		instr, instr.GetConstant<HLIL_EXTERN_PTR>(), settings, AddressOfDataSymbols, precedence);
+	if (val != 0)
+	{
+		char valStr[32];
+		if (val >= 0)
+		{
+			tokens.Append(OperationToken, " + ");
+			if (val <= 9)
+				snprintf(valStr, sizeof(valStr), "%" PRIx64, val);
+			else
+				snprintf(valStr, sizeof(valStr), "0x%" PRIx64, val);
+		}
+		else
+		{
+			tokens.Append(OperationToken, " - ");
+			if (val >= -9)
+				snprintf(valStr, sizeof(valStr), "%" PRIx64, -val);
+			else
+				snprintf(valStr, sizeof(valStr), "0x%" PRIx64, -val);
+		}
+		tokens.Append(IntegerToken, valStr, val);
+		tokens.AppendCloseParen();
+	}
+
 	if (statement)
 		tokens.AppendSemicolon();
 }

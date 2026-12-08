@@ -328,6 +328,9 @@ function(_bn_create_build_command)
         if(ARG_TARGET_DIR)
             list(APPEND CARGO_ENV_VARS BN_RUST_TARGET_DIR=${ARG_TARGET_DIR})
         endif()
+        if(SCCACHE)
+            list(APPEND CARGO_ENV_VARS RUSTC_WRAPPER=${SCCACHE_EXECUTABLE} SCCACHE_BASEDIRS=${CMAKE_SOURCE_DIR})
+        endif()
         # rustc links bundled native static libraries from temporary copies of their rlibs
         # and deletes them afterwards, so a packaging-time dsymutil cannot find those objects.
         # Packed split-debuginfo makes rustc produce the dSYM itself at link time.

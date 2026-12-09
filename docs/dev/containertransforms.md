@@ -69,6 +69,8 @@ def perform_decode_with_context(self, context, params):
 
 Returning `False` indicates that the Container Browser should present these files to the user for selection.
 
+The Container Browser shows file names containing `/` in folders, so a format that separates folders with another character should convert it to `/`.
+
 ### Phase 2: Extraction
 
 Once the user selects files, the transform extracts them and creates child contexts:

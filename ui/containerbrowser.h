@@ -9,6 +9,7 @@
 #include <QDialogButtonBox>
 #include <QModelIndex>
 #include <QSplitter>
+#include <QSet>
 
 #include "binaryninjaapi.h"
 #include "uitypes.h"
@@ -31,15 +32,21 @@ class ContainerTreeModel : public QAbstractItemModel
 		QString size;
 		TransformContextRef ctx;
 		Node* parent = nullptr;
+		int row = 0;
 		std::vector<std::unique_ptr<Node>> children;
+
+		bool isFolder() const { return !ctx; }
 	};
 
 	TransformSessionRef m_session;
 	std::unique_ptr<Node> m_root;
 	QLocale m_locale;
+	bool m_hasFolders = false;
 
 	const Node* nodeFromIndex(const QModelIndex& index) const;
 	static QString joinBreadcrumb(const QStringList& segments);
+	static Node* appendNode(Node* parentNode, std::unique_ptr<Node> node);
+	static void placeFoldersFirst(Node* node);
 	void createChildren(Node* parentNode, const std::vector<TransformContextRef>& children, const QStringList& parentSegments = {});
 
 public:
@@ -61,6 +68,7 @@ public:
 	QStringList pathFor(const QModelIndex& index) const;
 	void selectNode(const QModelIndex& index);
 	void rebuild();
+	bool hasFolders() const { return m_hasFolders; }
 
 	// Sniffs the item's header bytes for a known image format (e.g. "PNG", "BMP").
 	// Returns an empty string if the data isn't a recognized image.
@@ -102,6 +110,7 @@ class BINARYNINJAUIAPI ContainerBrowser : public QDialog
 	QPushButton* m_openWithOptionsButton = nullptr;
 
 	QStringList m_pendingSelectionPath;
+	QSet<QString> m_expandedFolders;
 	QStringList m_selectedPaths;
 	int m_lastPreviewSize = 0;
 	int m_dialogWidth = 0;
@@ -112,13 +121,15 @@ class BINARYNINJAUIAPI ContainerBrowser : public QDialog
 	bool requiresPassword(TransformContextRef context);
 	bool requiresExtraction(TransformContextRef context);
 	void extractItem(TransformContextRef context);
+	void expandContainers(const QModelIndex& parent = {});
+	void rememberExpandedFolders(const QModelIndex& parent = {});
 	void exportItem(TransformContextRef context);
 	void promptForPassword(TransformContextRef context, bool tryCachedPassword = false);
 	void showContextMenu(const QPoint& position);
 	static QString toHexDump(const QByteArray& data, int bytesPerLine = 16);
 	static QString formatMetadata(BinaryNinja::Ref<BinaryNinja::Metadata> metadata, int indent = 0);
 	QModelIndex findNodeByPath(const QStringList& path);
-	QModelIndex findFirstLeaf();
+	QModelIndex findFirstVisibleFileOrFolder();
 	QModelIndex findLeafByName(const QString& name);
 	void selectNodeByPath(const QStringList& path);
 	void selectLeafByName(const QString& name);

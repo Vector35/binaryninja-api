@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <charconv>
 #include <string.h>
 #ifndef _MSC_VER
 #include <cxxabi.h>
@@ -14,6 +15,18 @@ using namespace std;
 
 
 static ElfViewType* g_elfViewType = nullptr;
+
+
+static bool IsBookEVectorSymbol(string_view name)
+{
+	if (!name.starts_with("IVOR") || !name.ends_with("_Vector"))
+		return false;
+	name.remove_prefix(4);
+	name.remove_suffix(7);
+	unsigned number = 0;
+	auto [end, error] = std::from_chars(name.data(), name.data() + name.size(), number);
+	return error == errc{} && end == name.data() + name.size() && number < 64;
+}
 
 
 void BinaryNinja::InitElfViewType()
@@ -1389,6 +1402,32 @@ bool ElfView::Init()
 				DefineElfSymbol(DataSymbol, entry->name, m_tlsSegment.virtualAddress + entry->value, false, entry->binding, entry->size);
 				break;
 			case ELF_STT_NOTYPE:
+				// PowerPC: Bare-metal Book E startup assembly doesn't always mark
+				// exception stubs as STT_FUNC. This code tries to identify missed
+				// stubs in .core_exceptions_table that point to valid offsets.
+				if (m_commonHeader.type == ET_EXEC && m_commonHeader.arch == EM_PPC
+					&& m_arch->GetName() == "ppcvle" && !entry->dynamic
+					&& entry->section < m_elfSections.size() && sectionNames[entry->section] == ".core_exceptions_table"
+					&& (m_elfSections[entry->section].flags & (ELF_SHF_EXECINSTR | ELF_SHF_ALLOC))
+						== (ELF_SHF_EXECINSTR | ELF_SHF_ALLOC)
+					&& IsBookEVectorSymbol(entry->name) && !(entry->value & 1) && IsOffsetExecutable(entry->value)
+					&& IsOffsetExecutable(entry->value + 1)
+					&& IsOffsetBackedByFile(entry->value) && IsOffsetBackedByFile(entry->value + 1))
+				{
+					const auto& section = m_elfSections[entry->section];
+					const uint64_t start = section.address + imageBaseAdjustment;
+					const uint64_t delta = entry->value - start;
+					uint64_t firstOffset = 0, lastOffset = 0;
+					if (section.type == ELF_SHT_PROGBITS && section.size >= 2 && entry->value >= start
+						&& delta <= section.size - 2 && section.offset <= m_fileSize
+						&& m_fileSize - section.offset >= 2 && delta <= m_fileSize - section.offset - 2
+						&& GetDataOffsetForAddress(entry->value, firstOffset) && firstOffset == section.offset + delta
+						&& GetDataOffsetForAddress(entry->value + 1, lastOffset) && lastOffset == firstOffset + 1)
+					{
+						DefineElfSymbol(FunctionSymbol, entry->name, entry->value, false, entry->binding);
+						break;
+					}
+				}
 				// TODO: ARM specific local entry handling to be moved to architecture extension for ELF
 				if (entry->binding == LocalBinding && In(m_arch->GetName(), {"aarch64", "armv7", "armv7eb", "thumb2", "thumb2eb"}))
 				{

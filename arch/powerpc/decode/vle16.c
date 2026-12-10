@@ -564,7 +564,7 @@ static void FillOperands16Vle(Instruction* instruction, uint16_t word16, uint64_
 			uint16_t bd8 = word16 & 0xff;
 
 			instruction->flags.lk = lk;
-			uint64_t target = address + (int32_t)sign_extend(bd8 << 1, 9);
+			uint32_t target = (uint32_t)address + (uint32_t)sign_extend(bd8 << 1, 9);
 			PushLabel(instruction, target);
 			break;
 		}
@@ -606,7 +606,7 @@ static void FillOperands16Vle(Instruction* instruction, uint16_t word16, uint64_
 			}
 			PushUIMMValue(instruction, bi16);
 
-			uint64_t target = address + (int32_t)sign_extend(bd8 << 1, 9);
+			uint32_t target = (uint32_t)address + (uint32_t)sign_extend(bd8 << 1, 9);
 			PushLabel(instruction, target);
 			break;
 		}

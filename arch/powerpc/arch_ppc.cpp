@@ -404,6 +404,8 @@ class PowerpcArchitecture: public Architecture
 		}
 
 		uint32_t bo = instruction.operands[0].uimm;
+		const uint64_t next = (decodeFlags & DECODE_FLAGS_VLE) ? uint32_t(addr + instructionLength)
+			: addr + instructionLength;
 
 		switch (instruction.id)
 		{
@@ -417,7 +419,7 @@ class PowerpcArchitecture: public Architecture
 				{
 					// In PIC code, bl to the following instruction puts PC in LR.
                     // We do not want to add a branch in that case.
-					if (instruction.id != PPC_ID_Bx || target != addr + instructionLength)
+					if (target != next)
 						result.AddBranch(CallDestination, target);
 				}
 				else
@@ -431,7 +433,7 @@ class PowerpcArchitecture: public Architecture
 			{
 				uint64_t target = instruction.operands[2].label;
 
-				if (target != addr + instructionLength)
+				if (target != next)
 				{
 					if ((bo & 0x14) == 0x14)
 					{
@@ -439,7 +441,7 @@ class PowerpcArchitecture: public Architecture
 					}
 					else if (!instruction.flags.lk)
 					{
-						result.AddBranch(FalseBranch, addr + instructionLength);
+						result.AddBranch(FalseBranch, next);
 						result.AddBranch(TrueBranch, target);
 					}
 				}
@@ -468,6 +470,17 @@ class PowerpcArchitecture: public Architecture
 					result.AddBranch(UnresolvedBranch);
 				break;
 
+			case PPC_ID_VLE_SE_ILLEGAL:
+				result.AddBranch(ExceptionBranch);
+				break;
+
+			case PPC_ID_VLE_SE_RFI:
+			case PPC_ID_VLE_SE_RFCI:
+			case PPC_ID_VLE_SE_RFDI:
+			case PPC_ID_VLE_SE_RFMCI:
+				result.AddBranch(UnresolvedBranch);
+				break;
+
 			case PPC_ID_TWU:
 			case PPC_ID_TWUI:
 			case PPC_ID_TDU:
@@ -482,8 +495,10 @@ class PowerpcArchitecture: public Architecture
 			case PPC_ID_RFCI:
 			case PPC_ID_RFDI:
 			case PPC_ID_RFMCI:
+				result.AddBranch((decodeFlags & DECODE_FLAGS_VLE) ? UnresolvedBranch : FunctionReturn);
+				break;
+
 			case PPC_ID_RFEBB:
-			case PPC_ID_VLE_SE_RFI:
 				result.AddBranch(FunctionReturn);
 				break;
 			default:
@@ -1185,7 +1200,7 @@ class PowerpcArchitecture: public Architecture
 			}
 		}
 
-		return GetLowLevelILForPPCInstruction(this, il, &instruction, addr, (decodeFlags & DECODE_FLAGS_SPE) != 0);
+		return GetLowLevelILForPPCInstruction(this, il, &instruction, addr, decodeFlags);
 	}
 
 	virtual size_t GetFlagWriteLowLevelIL(BNLowLevelILOperation op, size_t size, uint32_t flagWriteType,
@@ -1320,6 +1335,19 @@ class PowerpcArchitecture: public Architecture
 					return il.FloatCompareEqual(size, left, right);
 				else
 					return il.CompareEqual(size, left, right);
+
+			case IL_FLAG_SO:
+			case IL_FLAG_SO_1:
+			case IL_FLAG_SO_2:
+			case IL_FLAG_SO_3:
+			case IL_FLAG_SO_4:
+			case IL_FLAG_SO_5:
+			case IL_FLAG_SO_6:
+			case IL_FLAG_SO_7:
+				if (flagWriteType >= IL_FLAGWRITE_CR0_S && flagWriteType <= IL_FLAGWRITE_CR7_F
+					&& (suf == PPC_SUF_S || suf == PPC_SUF_U))
+					return il.Flag(IL_FLAG_XER_SO);
+				break;
 		}
 
 		BNFlagRole role = GetFlagRole(flag, GetSemanticClassForFlagWriteType(flagWriteType));
@@ -1348,6 +1376,8 @@ class PowerpcArchitecture: public Architecture
 	virtual string GetRegisterName(uint32_t regId) override
 	{
 		if (regId == PPC_REG_SPEFSCR && !(decodeFlags & DECODE_FLAGS_SPE))
+			return "";
+		if (regId >= PPC_REG_SRR0 && regId <= PPC_REG_MCSRR1 && !(decodeFlags & DECODE_FLAGS_VLE))
 			return "";
 		const char *result = PowerPCRegisterName(regId);
 
@@ -1949,6 +1979,9 @@ class PowerpcArchitecture: public Architecture
 		};
 		if (decodeFlags & DECODE_FLAGS_SPE)
 			result.push_back(PPC_REG_SPEFSCR);
+		if (decodeFlags & DECODE_FLAGS_VLE)
+			for (uint32_t reg = PPC_REG_SRR0; reg <= PPC_REG_MCSRR1; ++reg)
+				result.push_back(reg);
 		return result;
 	}
 
@@ -2033,6 +2066,9 @@ class PowerpcArchitecture: public Architecture
 		}
 		if (decodeFlags & DECODE_FLAGS_SPE)
 			result.push_back(PPC_REG_SPEFSCR);
+		if (decodeFlags & DECODE_FLAGS_VLE)
+			for (uint32_t reg = PPC_REG_SRR0; reg <= PPC_REG_MCSRR1; ++reg)
+				result.push_back(reg);
 
 		return result;
 	}
@@ -2093,6 +2129,15 @@ class PowerpcArchitecture: public Architecture
 			case PPC_REG_MSR: return RegisterInfo(PPC_REG_MSR, 0, addressSize);
 			case PPC_REG_SPEFSCR:
 				return (decodeFlags & DECODE_FLAGS_SPE) ? RegisterInfo(PPC_REG_SPEFSCR, 0, 4) : RegisterInfo(0, 0, 0);
+			case PPC_REG_SRR0:
+			case PPC_REG_SRR1:
+			case PPC_REG_CSRR0:
+			case PPC_REG_CSRR1:
+			case PPC_REG_DSRR0:
+			case PPC_REG_DSRR1:
+			case PPC_REG_MCSRR0:
+			case PPC_REG_MCSRR1:
+				return (decodeFlags & DECODE_FLAGS_VLE) ? RegisterInfo(regId, 0, 4) : RegisterInfo(0, 0, 0);
 			case PPC_REG_LR: return RegisterInfo(PPC_REG_LR, 0, addressSize);
 			case PPC_REG_CTR: return RegisterInfo(PPC_REG_CTR, 0, addressSize);
 			case PPC_REG_RM: return RegisterInfo(PPC_REG_RM, 0, addressSize);

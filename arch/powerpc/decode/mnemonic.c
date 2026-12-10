@@ -1976,7 +1976,7 @@ const char* GetMnemonic(const Instruction* instruction)
 
 		case PPC_ID_VLE_E_ADDIx: return RcMnemonic(instruction, SubMnemVle32ADDIx);
 		case PPC_ID_VLE_E_ADDICx: return RcMnemonic(instruction, SubMnemVle32ADDICx);
-		case PPC_ID_VLE_E_ADD2I: return "e_add2i";
+		case PPC_ID_VLE_E_ADD2I: return "e_add2i.";
 		case PPC_ID_VLE_E_ADD2IS: return "e_add2is";
 		case PPC_ID_VLE_E_ADD16I: return "e_add16i";
 		case PPC_ID_VLE_E_ANDIx: return RcMnemonic(instruction, SubMnemVle32ANDIx);
@@ -2088,6 +2088,8 @@ const char* GetMnemonic(const Instruction* instruction)
 		case PPC_ID_VLE_E_STMVSRRW: return "e_stmvsrrw";
 		case PPC_ID_VLE_E_STMVCSRRW: return "e_stmvcsrrw";
 		case PPC_ID_VLE_E_STMVDSRRW: return "e_stmvdsrrw";
+		case PPC_ID_VLE_E_LDVMCSRRW: return "e_ldvmcsrrw";
+		case PPC_ID_VLE_E_STMVMCSRRW: return "e_stmvmcsrrw";
 
 		case PPC_ID_VLE_SE_ADD: return "se_add";
 		case PPC_ID_VLE_SE_ADDI: return "se_addi";

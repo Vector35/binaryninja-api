@@ -335,5 +335,5 @@ enum PPCIntrinsic : uint32_t
 };
 
 bool GetLowLevelILForPPCInstruction(Architecture *arch, LowLevelILFunction& il, Instruction* instruction, uint64_t addr,
-    bool speEnabled);
+    uint32_t decodeFlags);
 bool GetLowLevelILForPPCStringCopy(Architecture* arch, LowLevelILFunction& il, Instruction* load, Instruction* store);

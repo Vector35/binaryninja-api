@@ -102,6 +102,7 @@ static InstructionId Decode32Vle0x06(uint32_t word32, uint32_t decodeFlags)
 				case 4: return PPC_ID_VLE_E_LDVSRRW;
 				case 5: return PPC_ID_VLE_E_LDVCSRRW;
 				case 6: return PPC_ID_VLE_E_LDVDSRRW;
+				case 7: return PPC_ID_VLE_E_LDVMCSRRW;
 				default: return PPC_ID_INVALID;
 			}
 		}
@@ -116,6 +117,7 @@ static InstructionId Decode32Vle0x06(uint32_t word32, uint32_t decodeFlags)
 				case 4: return PPC_ID_VLE_E_STMVSRRW;
 				case 5: return PPC_ID_VLE_E_STMVCSRRW;
 				case 6: return PPC_ID_VLE_E_STMVDSRRW;
+				case 7: return PPC_ID_VLE_E_STMVMCSRRW;
 				default: return PPC_ID_INVALID;
 			}
 		}
@@ -369,7 +371,8 @@ static void FillOperands32Vle(Instruction* instruction, uint32_t word32, uint64_
 		case PPC_ID_VLE_E_ADD2I:
 		case PPC_ID_VLE_E_ADD2IS:
 		case PPC_ID_VLE_E_MULL2I:
-			PushRD(instruction, word32);
+			// I16A uses rA for both operands. The rD field holds the high immediate bits.
+			PushRegister(instruction, PPC_OP_REG_RD, Gpr(GetA(word32)));
 			if (translate)
 				PushRA(instruction, word32);
 
@@ -477,11 +480,13 @@ static void FillOperands32Vle(Instruction* instruction, uint32_t word32, uint64_
 		case PPC_ID_VLE_E_LDVSRRW:
 		case PPC_ID_VLE_E_LDVCSRRW:
 		case PPC_ID_VLE_E_LDVDSRRW:
+		case PPC_ID_VLE_E_LDVMCSRRW:
 		case PPC_ID_VLE_E_STMVGPRW:
 		case PPC_ID_VLE_E_STMVSPRW:
 		case PPC_ID_VLE_E_STMVSRRW:
 		case PPC_ID_VLE_E_STMVCSRRW:
 		case PPC_ID_VLE_E_STMVDSRRW:
+		case PPC_ID_VLE_E_STMVMCSRRW:
 			PushMemRA8(instruction, word32);
 			break;
 
@@ -532,8 +537,9 @@ static void FillOperands32Vle(Instruction* instruction, uint32_t word32, uint64_
 
 		case PPC_ID_VLE_E_Bx:
 		{
+			// The encoded BD24 plus the implicit low zero is signed 25-bit.
 			uint32_t bd24 = word32 & 0x01fffffe;
-			uint64_t target = address + (int64_t)sign_extend(bd24, 24);
+			uint32_t target = (uint32_t)address + (uint32_t)sign_extend(bd24, 25);
 			PushLabel(instruction, target);
 			instruction->flags.lk = word32 & 0x1;
 			break;
@@ -584,7 +590,8 @@ static void FillOperands32Vle(Instruction* instruction, uint32_t word32, uint64_
 			// BI32 maps to the same as the non-VLE variant, it's
 			// just a more restricted value
 			PushUIMMValue(instruction, bi32);
-			uint64_t target = address + (int64_t)sign_extend(bd15, 15);
+			// Likewise, the encoded BD15 plus the implicit low zero is signed 16-bit.
+			uint32_t target = (uint32_t)address + (uint32_t)sign_extend(bd15, 16);
 			PushLabel(instruction, target);
 
 			instruction->flags.lk = word32 & 0x1;
@@ -651,7 +658,8 @@ static void FillOperands32Vle(Instruction* instruction, uint32_t word32, uint64_
 
 bool IsVleInstructionId(InstructionId id)
 {
-	return PPC_ID_VLE_E_ADDIx <= id && id <= PPC_ID_VLE_SE_SUBIx;
+	return (PPC_ID_VLE_E_ADDIx <= id && id <= PPC_ID_VLE_SE_SUBIx)
+		|| id == PPC_ID_VLE_E_LDVMCSRRW || id == PPC_ID_VLE_E_STMVMCSRRW;
 }
 
 bool Decompose32Vle(Instruction* instruction, uint32_t word32, uint64_t address, uint32_t flags)

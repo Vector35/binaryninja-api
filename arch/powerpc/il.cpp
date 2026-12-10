@@ -196,15 +196,17 @@ static bool LiftConditionalBranch(LowLevelILFunction& il, uint8_t bo, uint8_t bi
 	return isConditional;
 }
 
-static bool LiftBranches(Architecture* arch, LowLevelILFunction &il, const Instruction *instruction, uint64_t addr)
+static bool LiftBranches(Architecture* arch, LowLevelILFunction &il, const Instruction *instruction, uint64_t addr,
+	bool vleEnabled)
 {
 	size_t addressSize_l = arch->GetAddressSize();
+	const uint64_t next = vleEnabled ? uint32_t(addr + instruction->numBytes) : addr + instruction->numBytes;
 	switch (instruction->id)
 	{
 		case PPC_ID_Bx:
 		{
 			uint64_t target = instruction->operands[0].label;
-			if (instruction->flags.lk && target == addr + instruction->numBytes)
+			if (instruction->flags.lk && target == next)
 			{
 				il.AddInstruction(il.SetRegister(addressSize_l, PPC_REG_LR,
 					il.ConstPointer(addressSize_l, target)));
@@ -213,14 +215,14 @@ static bool LiftBranches(Architecture* arch, LowLevelILFunction &il, const Instr
 
 			BNLowLevelILLabel* label = il.GetLabelForAddress(arch, target);
 
-			if (label && !(instruction->flags.lk && (target != (addr+instruction->numBytes))))
+			if (label && !(instruction->flags.lk && target != next))
 			{
 				/* branch to an instruction within the same function -- take
 				 * 'lk' bit behavior into account, but don't emit as a call
 				 */
 				if (instruction->flags.lk)
 				{
-					il.AddInstruction(il.SetRegister(addressSize_l, PPC_REG_LR, il.ConstPointer(addressSize_l, addr + instruction->numBytes)));
+					il.AddInstruction(il.SetRegister(addressSize_l, PPC_REG_LR, il.ConstPointer(addressSize_l, next)));
 				}	
 
 				il.AddInstruction(il.Goto(*label));
@@ -247,11 +249,11 @@ static bool LiftBranches(Architecture* arch, LowLevelILFunction &il, const Instr
 			uint64_t target = instruction->operands[2].label;
 
 			BNLowLevelILLabel *existingTakenLabel = il.GetLabelForAddress(arch, target);
-			BNLowLevelILLabel *existingFalseLabel = il.GetLabelForAddress(arch, addr + instruction->numBytes);
+			BNLowLevelILLabel *existingFalseLabel = il.GetLabelForAddress(arch, next);
 
 			if (instruction->flags.lk)
 			{
-				il.AddInstruction(il.SetRegister(addressSize_l, PPC_REG_LR, il.ConstPointer(addressSize_l, addr + instruction->numBytes)));
+				il.AddInstruction(il.SetRegister(addressSize_l, PPC_REG_LR, il.ConstPointer(addressSize_l, next)));
 			}
 
 			LowLevelILLabel takenLabelManual, falseLabelManual;
@@ -275,7 +277,7 @@ static bool LiftBranches(Architecture* arch, LowLevelILFunction &il, const Instr
 			{
 				il.AddInstruction(il.Goto(*takenLabel));
 			}
-			else if (target != addr + instruction->numBytes)
+			else if (target != next)
 			{
 				if (instruction->flags.lk)
 				{
@@ -695,6 +697,109 @@ static void RecordCR0(LowLevelILFunction& il, uint32_t reg, size_t size)
 	il.AddInstruction(il.SetFlag(IL_FLAG_EQ,
 		il.CompareEqual(size, il.Register(size, reg), il.Const(size, 0))));
 	il.AddInstruction(il.SetFlag(IL_FLAG_SO, il.Flag(IL_FLAG_XER_SO)));
+}
+
+static ExprId ReadCR(LowLevelILFunction& il)
+{
+	ExprId value = il.FlagBit(4, IL_FLAG_SO_7, 0);
+	for (uint32_t flag = IL_FLAG_SO_7; flag > IL_FLAG_LT;)
+	{
+		--flag;
+		value = il.Or(4, il.FlagBit(4, flag, 31 - flag), value);
+	}
+	return value;
+}
+
+static ExprId ReadXER(LowLevelILFunction& il)
+{
+	// Overlay the authoritative SO/OV/CA flags on the backing register.
+	return il.Or(4, il.And(4, il.Register(4, PPC_REG_XER), il.Const(4, 0x1fffffff)), il.Or(4,
+		il.FlagBit(4, IL_FLAG_XER_SO, 31), il.Or(4,
+			il.FlagBit(4, IL_FLAG_XER_OV, 30), il.FlagBit(4, IL_FLAG_XER_CA, 29))));
+}
+
+static void WriteXERFlags(LowLevelILFunction& il, uint32_t reg)
+{
+	il.AddInstruction(il.SetFlag(IL_FLAG_XER_SO, il.TestBit(4, il.Register(4, reg), il.Const(1, 31))));
+	il.AddInstruction(il.SetFlag(IL_FLAG_XER_OV, il.TestBit(4, il.Register(4, reg), il.Const(1, 30))));
+	il.AddInstruction(il.SetFlag(IL_FLAG_XER_CA, il.TestBit(4, il.Register(4, reg), il.Const(1, 29))));
+}
+
+static uint32_t BookESavedStateRegister(uint64_t spr)
+{
+	switch (spr)
+	{
+		case 26: return PPC_REG_SRR0;
+		case 27: return PPC_REG_SRR1;
+		case 58: return PPC_REG_CSRR0;
+		case 59: return PPC_REG_CSRR1;
+		case 570: return PPC_REG_MCSRR0;
+		case 571: return PPC_REG_MCSRR1;
+		case 574: return PPC_REG_DSRR0;
+		case 575: return PPC_REG_DSRR1;
+		default: return 0;
+	}
+}
+
+// e200z4 Core Reference Manual, section 3.15: volatile context save and restore.
+static void LiftVleContextTransfer(LowLevelILFunction& il, const Instruction* instruction)
+{
+	auto mem = instruction->operands[0];
+	uint32_t base = mem.mem.reg;
+	if (instruction->id == PPC_ID_VLE_E_LDVGPRW && base >= PPC_REG_GPR3 && base <= PPC_REG_GPR12)
+	{
+		// Restoring the address register must not change subsequent load addresses.
+		il.AddInstruction(il.SetRegister(4, LLIL_TEMP(0), il.Register(4, base)));
+		base = LLIL_TEMP(0);
+	}
+	uint32_t offset = mem.mem.offset;
+	auto address = [&]() {
+		auto result = il.Add(4, base == PPC_REG_GPR0 ? il.Const(4, 0) : il.Register(4, base), il.Const(4, offset));
+		offset += 4;
+		return result;
+	};
+	auto load = [&](uint32_t reg) { il.AddInstruction(il.SetRegister(4, reg, il.Load(4, address()))); };
+	auto store = [&](ExprId value) { il.AddInstruction(il.Store(4, address(), value)); };
+	auto storeReg = [&](uint32_t reg) { store(il.Register(4, reg)); };
+	auto loadPair = [&](uint32_t first) { load(first); load(first + 1); };
+	auto storePair = [&](uint32_t first) { storeReg(first); storeReg(first + 1); };
+	switch (instruction->id)
+	{
+		case PPC_ID_VLE_E_LDVGPRW:
+			load(PPC_REG_GPR0);
+			for (uint32_t reg = PPC_REG_GPR3; reg <= PPC_REG_GPR12; ++reg)
+				load(reg);
+			break;
+		case PPC_ID_VLE_E_STMVGPRW:
+			storeReg(PPC_REG_GPR0);
+			for (uint32_t reg = PPC_REG_GPR3; reg <= PPC_REG_GPR12; ++reg)
+				storeReg(reg);
+			break;
+		case PPC_ID_VLE_E_LDVSPRW:
+			load(LLIL_TEMP(0));
+			for (uint32_t bit = 0; bit < 32; ++bit)
+				il.AddInstruction(il.SetFlag(bit, il.TestBit(4, il.Register(4, LLIL_TEMP(0)), il.Const(1, 31 - bit))));
+			load(PPC_REG_LR);
+			load(PPC_REG_CTR);
+			load(PPC_REG_XER);
+			WriteXERFlags(il, PPC_REG_XER);
+			break;
+		case PPC_ID_VLE_E_STMVSPRW:
+			store(ReadCR(il));
+			storeReg(PPC_REG_LR);
+			storeReg(PPC_REG_CTR);
+			store(ReadXER(il));
+			break;
+		case PPC_ID_VLE_E_LDVSRRW: loadPair(PPC_REG_SRR0); break;
+		case PPC_ID_VLE_E_STMVSRRW: storePair(PPC_REG_SRR0); break;
+		case PPC_ID_VLE_E_LDVCSRRW: loadPair(PPC_REG_CSRR0); break;
+		case PPC_ID_VLE_E_STMVCSRRW: storePair(PPC_REG_CSRR0); break;
+		case PPC_ID_VLE_E_LDVDSRRW: loadPair(PPC_REG_DSRR0); break;
+		case PPC_ID_VLE_E_STMVDSRRW: storePair(PPC_REG_DSRR0); break;
+		case PPC_ID_VLE_E_LDVMCSRRW: loadPair(PPC_REG_MCSRR0); break;
+		case PPC_ID_VLE_E_STMVMCSRRW: storePair(PPC_REG_MCSRR0); break;
+		default: break;
+	}
 }
 
 static void SetStoreConditionalCR0(LowLevelILFunction& il, bool succeeded)
@@ -1226,9 +1331,10 @@ static void LiftDivide(LowLevelILFunction& il, Instruction* instruction, size_t 
 /* returns TRUE - if this IL continues
           FALSE - if this IL terminates a block */
 bool GetLowLevelILForPPCInstruction(Architecture *arch, LowLevelILFunction &il,
-	Instruction* instruction, uint64_t addr, bool speEnabled)
+	Instruction* instruction, uint64_t addr, uint32_t decodeFlags)
 {
-	if (LiftBranches(arch, il, instruction, addr))
+	const bool speEnabled = (decodeFlags & DECODE_FLAGS_SPE) != 0;
+	if (LiftBranches(arch, il, instruction, addr, (decodeFlags & DECODE_FLAGS_VLE) != 0))
 		return true;
 
 	int i;
@@ -1273,9 +1379,9 @@ bool GetLowLevelILForPPCInstruction(Architecture *arch, LowLevelILFunction &il,
 
 		case PPC_ID_ADDIx: /* add immediate, eg: addi rD, rA, <imm> */
 		case PPC_ID_ADDIS: /* add immediate, shifted */
-			REQUIRE2OPS
+			REQUIRE3OPS
 			if (instruction->id == PPC_ID_ADDIS)
-				ei0 = il.Const(addressSize_l, oper2->simm << 16);
+				ei0 = il.Const(addressSize_l, static_cast<uint64_t>(oper2->simm) << 16);
 			else
 				ei0 = il.Const(addressSize_l, oper2->simm);
 			ei0 = il.Add(
@@ -1285,6 +1391,8 @@ bool GetLowLevelILForPPCInstruction(Architecture *arch, LowLevelILFunction &il,
 			);
 			ei0 = il.SetRegister(addressSize_l, oper0->reg, ei0);
 			il.AddInstruction(ei0);
+			if (instruction->flags.rc)
+				RecordCR0(il, oper0->reg, addressSize_l);
 			break;
 
 		case PPC_ID_LIS: /* load immediate, shifted */
@@ -1515,44 +1623,14 @@ bool GetLowLevelILForPPCInstruction(Architecture *arch, LowLevelILFunction &il,
 
 		case PPC_ID_MFCR:
 			REQUIRE1OP
-			il.AddInstruction(il.SetRegister(4, oper0->reg,
-				il.Or(4, il.FlagBit(4, IL_FLAG_LT, 31),
-				il.Or(4, il.FlagBit(4, IL_FLAG_GT, 30),
-				il.Or(4, il.FlagBit(4, IL_FLAG_EQ, 29),
-				il.Or(4, il.FlagBit(4, IL_FLAG_SO, 28),
-				il.Or(4, il.FlagBit(4, IL_FLAG_LT_1, 27),
-				il.Or(4, il.FlagBit(4, IL_FLAG_GT_1, 26),
-				il.Or(4, il.FlagBit(4, IL_FLAG_EQ_1, 25),
-				il.Or(4, il.FlagBit(4, IL_FLAG_SO_1, 24),
-				il.Or(4, il.FlagBit(4, IL_FLAG_LT_2, 23),
-				il.Or(4, il.FlagBit(4, IL_FLAG_GT_2, 22),
-				il.Or(4, il.FlagBit(4, IL_FLAG_EQ_2, 21),
-				il.Or(4, il.FlagBit(4, IL_FLAG_SO_2, 20),
-				il.Or(4, il.FlagBit(4, IL_FLAG_LT_3, 19),
-				il.Or(4, il.FlagBit(4, IL_FLAG_GT_3, 18),
-				il.Or(4, il.FlagBit(4, IL_FLAG_EQ_3, 17),
-				il.Or(4, il.FlagBit(4, IL_FLAG_SO_3, 16),
-				il.Or(4, il.FlagBit(4, IL_FLAG_LT_4, 15),
-				il.Or(4, il.FlagBit(4, IL_FLAG_GT_4, 14),
-				il.Or(4, il.FlagBit(4, IL_FLAG_EQ_4, 13),
-				il.Or(4, il.FlagBit(4, IL_FLAG_SO_4, 12),
-				il.Or(4, il.FlagBit(4, IL_FLAG_LT_5, 11),
-				il.Or(4, il.FlagBit(4, IL_FLAG_GT_5, 10),
-				il.Or(4, il.FlagBit(4, IL_FLAG_EQ_5, 9),
-				il.Or(4, il.FlagBit(4, IL_FLAG_SO_5, 8),
-				il.Or(4, il.FlagBit(4, IL_FLAG_LT_6, 7),
-				il.Or(4, il.FlagBit(4, IL_FLAG_GT_6, 6),
-				il.Or(4, il.FlagBit(4, IL_FLAG_EQ_6, 5),
-				il.Or(4, il.FlagBit(4, IL_FLAG_SO_6, 4),
-				il.Or(4, il.FlagBit(4, IL_FLAG_LT_7, 3),
-				il.Or(4, il.FlagBit(4, IL_FLAG_GT_7, 2),
-				il.Or(4, il.FlagBit(4, IL_FLAG_EQ_7, 1),
-				il.FlagBit(4, IL_FLAG_SO_7, 0))))))))))))))))))))))))))))))))));
+			il.AddInstruction(il.SetRegister(4, oper0->reg, ReadCR(il)));
 			break;
 
         case PPC_ID_MFSPR:
            REQUIRE2OPS
-           if (speEnabled && oper1->uimm == 512)
+           if (uint32_t reg = (decodeFlags & DECODE_FLAGS_VLE) ? BookESavedStateRegister(oper1->uimm) : 0)
+               il.AddInstruction(il.SetRegister(4, oper0->reg, il.Register(4, reg)));
+           else if (speEnabled && oper1->uimm == 512)
                il.AddInstruction(il.SetRegister(4, oper0->reg, il.Register(4, PPC_REG_SPEFSCR)));
            else if (oper1->uimm == 268 || oper1->uimm == 269)
                il.AddInstruction(il.Intrinsic({RegisterOrFlag::Register(oper0->reg)},
@@ -1564,7 +1642,9 @@ bool GetLowLevelILForPPCInstruction(Architecture *arch, LowLevelILFunction &il,
 
         case PPC_ID_MTSPR:
            REQUIRE2OPS
-           if (speEnabled && oper0->uimm == 512)
+           if (uint32_t reg = (decodeFlags & DECODE_FLAGS_VLE) ? BookESavedStateRegister(oper0->uimm) : 0)
+               il.AddInstruction(il.SetRegister(4, reg, il.Register(4, oper1->reg)));
+           else if (speEnabled && oper0->uimm == 512)
                // e200z759n3CRM Rev. 2, 5.2.1: MODE readback depends on the implementation.
                il.AddInstruction(il.Intrinsic({RegisterOrFlag::Register(PPC_REG_SPEFSCR)},
                    PPC_INTRIN_MTSPEFSCR, {il.Register(4, PPC_REG_SPEFSCR), il.Register(4, oper1->reg)}));
@@ -1607,10 +1687,8 @@ bool GetLowLevelILForPPCInstruction(Architecture *arch, LowLevelILFunction &il,
 			uint32_t from = oper1->reg - PPC_REG_CRF0;
 			uint32_t to = oper0->reg - PPC_REG_CRF0;
 
-			il.AddInstruction(il.SetFlag(4*to + IL_FLAG_LT, il.FlagBit(0, 4*from + IL_FLAG_LT, 31 - (4*from + IL_FLAG_LT))));
-			il.AddInstruction(il.SetFlag(4*to + IL_FLAG_GT, il.FlagBit(0, 4*from + IL_FLAG_GT, 31 - (4*from + IL_FLAG_GT))));
-			il.AddInstruction(il.SetFlag(4*to + IL_FLAG_EQ, il.FlagBit(0, 4*from + IL_FLAG_EQ, 31 - (4*from + IL_FLAG_EQ))));
-			il.AddInstruction(il.SetFlag(4*to + IL_FLAG_SO, il.FlagBit(0, 4*from + IL_FLAG_SO, 31 - (4*from + IL_FLAG_SO))));
+			for (uint32_t bit = 0; bit < 4; ++bit)
+				il.AddInstruction(il.SetFlag(4 * to + bit, il.Flag(4 * from + bit)));
 
 			break;
 
@@ -2994,15 +3072,9 @@ bool GetLowLevelILForPPCInstruction(Architecture *arch, LowLevelILFunction &il,
 				RecordCR1(il);
 			break;
 
-		// Keep unmodeled XER bits (including byte count, OV32 and CA32) in
-		// the backing register, and overlay the authoritative SO/OV/CA flags.
 		case PPC_ID_MFXER:
 			REQUIRE1OP
-			ei0 = il.Or(4, il.And(4, il.Register(4, PPC_REG_XER), il.Const(4, 0x1fffffff)), il.Or(4,
-				il.FlagBit(4, IL_FLAG_XER_SO, 31),
-				il.Or(4,
-					il.FlagBit(4, IL_FLAG_XER_OV, 30),
-					il.FlagBit(4, IL_FLAG_XER_CA, 29))));
+			ei0 = ReadXER(il);
 			if (addressSize_l == 8)
 				ei0 = il.ZeroExtend(8, ei0);
 			il.AddInstruction(il.SetRegister(addressSize_l, oper0->reg, ei0));
@@ -3011,12 +3083,7 @@ bool GetLowLevelILForPPCInstruction(Architecture *arch, LowLevelILFunction &il,
 		case PPC_ID_MTXER:
 			REQUIRE1OP
 			il.AddInstruction(il.SetRegister(4, PPC_REG_XER, operToIL(il, oper0)));
-			il.AddInstruction(il.SetFlag(IL_FLAG_XER_SO,
-				il.TestBit(4, operToIL(il, oper0), il.Const(1, 31))));
-			il.AddInstruction(il.SetFlag(IL_FLAG_XER_OV,
-				il.TestBit(4, operToIL(il, oper0), il.Const(1, 30))));
-			il.AddInstruction(il.SetFlag(IL_FLAG_XER_CA,
-				il.TestBit(4, operToIL(il, oper0), il.Const(1, 29))));
+			WriteXERFlags(il, oper0->reg);
 			break;
 
 		case PPC_ID_MCRXR:
@@ -3092,18 +3159,53 @@ bool GetLowLevelILForPPCInstruction(Architecture *arch, LowLevelILFunction &il,
 			il.AddInstruction(il.SystemCall());
 			break;
 
+		case PPC_ID_VLE_E_LDVGPRW:
+		case PPC_ID_VLE_E_LDVSPRW:
+		case PPC_ID_VLE_E_LDVSRRW:
+		case PPC_ID_VLE_E_LDVCSRRW:
+		case PPC_ID_VLE_E_LDVDSRRW:
+		case PPC_ID_VLE_E_LDVMCSRRW:
+		case PPC_ID_VLE_E_STMVGPRW:
+		case PPC_ID_VLE_E_STMVSPRW:
+		case PPC_ID_VLE_E_STMVSRRW:
+		case PPC_ID_VLE_E_STMVCSRRW:
+		case PPC_ID_VLE_E_STMVDSRRW:
+		case PPC_ID_VLE_E_STMVMCSRRW:
+			REQUIRE1OP
+			LiftVleContextTransfer(il, instruction);
+			break;
+
 		case PPC_ID_RFI:
-		case PPC_ID_RFID:
-		case PPC_ID_HRFID:
 		case PPC_ID_RFCI:
 		case PPC_ID_RFDI:
 		case PPC_ID_RFMCI:
+			if (decodeFlags & DECODE_FLAGS_VLE)
+			{
+				uint32_t savedPC = PPC_REG_SRR0;
+				if (instruction->id == PPC_ID_RFCI)
+					savedPC = PPC_REG_CSRR0;
+				else if (instruction->id == PPC_ID_RFDI)
+					savedPC = PPC_REG_DSRR0;
+				else if (instruction->id == PPC_ID_RFMCI)
+					savedPC = PPC_REG_MCSRR0;
+				il.AddInstruction(il.SetRegister(4, PPC_REG_MSR, il.Register(4, savedPC + 1)));
+				// Resume the interrupted context, rather than returning to a caller.
+				il.AddInstruction(il.Jump(il.And(4, il.Register(4, savedPC), il.Const(4, 0xfffffffe))));
+				return false;
+			}
+			[[fallthrough]];
+		case PPC_ID_RFID:
+		case PPC_ID_HRFID:
 		case PPC_ID_RFEBB:
 			// Return state is restored from exception context, which is not yet
 			// modeled. Invalidate MSR rather than claiming it is preserved.
 			il.AddInstruction(il.SetRegister(addressSize_l, PPC_REG_MSR, il.Unimplemented()));
 			il.AddInstruction(il.Return(il.Unimplemented()));
 			break;
+
+		case PPC_ID_VLE_SE_ILLEGAL:
+			il.AddInstruction(il.Trap(0));
+			return false;
 
 		case PPC_ID_TD:
 		case PPC_ID_TDI:

@@ -3009,6 +3009,7 @@ class CoreArchitecture(Architecture):
 		self._intrinsic_class_by_index: Dict[IntrinsicIndex, IntrinsicClass] = {}
 		self._intrinsics_by_index: Dict[IntrinsicIndex, Tuple[IntrinsicName, IntrinsicInfo]] = {}
 		self._intrinsics_info: Dict[IntrinsicName, IntrinsicInfo] = {}
+		self.intrinsics = {}
 		for i in range(count.value):
 			intrinsic_class = IntrinsicClass(core.BNGetArchitectureIntrinsicClass(self.handle, intrinsics[i]))
 			name = IntrinsicName(core.BNGetArchitectureIntrinsicName(self.handle, intrinsics[i]))

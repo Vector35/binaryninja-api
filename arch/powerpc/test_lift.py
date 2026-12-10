@@ -43,6 +43,58 @@ test_cases = \
     ('ppc64_le', b'\xa6\x02\xe8\x7f\xa6\x03\x68\x7c\x21\x00\x80\x4e\x07\x00\x60\x38\xa6\x03\xe8\x7f\x20\x00\x80\x4e', 'LLIL_SET_REG.q(r31,LLIL_REG.q(lr)); LLIL_SET_REG.q(lr,LLIL_REG.q(r3)); LLIL_SET_REG.q(temp0,LLIL_REG.q(lr)); LLIL_SET_REG.q(lr,LLIL_CONST.q(0xC)); LLIL_CALL(LLIL_REG.q(temp0)); LLIL_SET_REG.q(r3,LLIL_CONST.q(0x7)); LLIL_SET_REG.q(lr,LLIL_REG.q(r31)); LLIL_RET(LLIL_REG.q(lr))'),
 ]
 
+# Scalar EFS LLIL shared by SPE and VLE. These are literal expectations
+# for the stateful ABI, not computed from the lifter or intrinsic metadata.
+# EFX encodings use RD=3, RA=4, RB=5, and CR2 for predicates.
+# Unary RA and conversion RB forms intentionally have different source registers.
+efs_test_cases = [
+    (b'\x10\x64\x02\xc4', 'LLIL_INTRINSIC([r3,spefscr],__efsabs,[LLIL_REG.d(r4),LLIL_REG.d(r3),LLIL_REG.d(spefscr)])'),
+    (b'\x10\x64\x2a\xc0', 'LLIL_INTRINSIC([r3,spefscr],__efsadd,[LLIL_REG.d(r4),LLIL_REG.d(r5),LLIL_REG.d(r3),LLIL_REG.d(spefscr)])'),
+    (b'\x10\x60\x2a\xd3', 'LLIL_INTRINSIC([r3,spefscr],__efscfsf,[LLIL_REG.d(r5),LLIL_REG.d(r3),LLIL_REG.d(spefscr)])'),
+    (b'\x10\x60\x2a\xd1', 'LLIL_INTRINSIC([r3,spefscr],__efscfsi,[LLIL_REG.d(r5),LLIL_REG.d(r3),LLIL_REG.d(spefscr)])'),
+    (b'\x10\x60\x2a\xd2', 'LLIL_INTRINSIC([r3,spefscr],__efscfuf,[LLIL_REG.d(r5),LLIL_REG.d(r3),LLIL_REG.d(spefscr)])'),
+    (b'\x10\x60\x2a\xd0', 'LLIL_INTRINSIC([r3,spefscr],__efscfui,[LLIL_REG.d(r5),LLIL_REG.d(r3),LLIL_REG.d(spefscr)])'),
+    (b'\x11\x04\x2a\xce', 'LLIL_INTRINSIC([cr2lt,cr2gt,cr2eq,cr2so,spefscr],__efscmpeq,[LLIL_REG.d(r4),LLIL_REG.d(r5),LLIL_FLAG(cr2lt),LLIL_FLAG(cr2gt),LLIL_FLAG(cr2eq),LLIL_FLAG(cr2so),LLIL_REG.d(spefscr)])'),
+    (b'\x11\x04\x2a\xcc', 'LLIL_INTRINSIC([cr2lt,cr2gt,cr2eq,cr2so,spefscr],__efscmpgt,[LLIL_REG.d(r4),LLIL_REG.d(r5),LLIL_FLAG(cr2lt),LLIL_FLAG(cr2gt),LLIL_FLAG(cr2eq),LLIL_FLAG(cr2so),LLIL_REG.d(spefscr)])'),
+    (b'\x11\x04\x2a\xcd', 'LLIL_INTRINSIC([cr2lt,cr2gt,cr2eq,cr2so,spefscr],__efscmplt,[LLIL_REG.d(r4),LLIL_REG.d(r5),LLIL_FLAG(cr2lt),LLIL_FLAG(cr2gt),LLIL_FLAG(cr2eq),LLIL_FLAG(cr2so),LLIL_REG.d(spefscr)])'),
+    (b'\x10\x60\x2a\xd7', 'LLIL_INTRINSIC([r3,spefscr],__efsctsf,[LLIL_REG.d(r5),LLIL_REG.d(r3),LLIL_REG.d(spefscr)])'),
+    (b'\x10\x60\x2a\xd5', 'LLIL_INTRINSIC([r3,spefscr],__efsctsi,[LLIL_REG.d(r5),LLIL_REG.d(r3),LLIL_REG.d(spefscr)])'),
+    (b'\x10\x60\x2a\xda', 'LLIL_INTRINSIC([r3,spefscr],__efsctsiz,[LLIL_REG.d(r5),LLIL_REG.d(r3),LLIL_REG.d(spefscr)])'),
+    (b'\x10\x60\x2a\xd6', 'LLIL_INTRINSIC([r3,spefscr],__efsctuf,[LLIL_REG.d(r5),LLIL_REG.d(r3),LLIL_REG.d(spefscr)])'),
+    (b'\x10\x60\x2a\xd4', 'LLIL_INTRINSIC([r3,spefscr],__efsctui,[LLIL_REG.d(r5),LLIL_REG.d(r3),LLIL_REG.d(spefscr)])'),
+    (b'\x10\x60\x2a\xd8', 'LLIL_INTRINSIC([r3,spefscr],__efsctuiz,[LLIL_REG.d(r5),LLIL_REG.d(r3),LLIL_REG.d(spefscr)])'),
+    (b'\x10\x64\x2a\xc9', 'LLIL_INTRINSIC([r3,spefscr],__efsdiv,[LLIL_REG.d(r4),LLIL_REG.d(r5),LLIL_REG.d(r3),LLIL_REG.d(spefscr)])'),
+    (b'\x10\x64\x2a\xc2', 'LLIL_INTRINSIC([r3,spefscr],__efsmadd,[LLIL_REG.d(r4),LLIL_REG.d(r5),LLIL_REG.d(r3),LLIL_REG.d(spefscr)])'),
+    (b'\x10\x64\x2a\xb0', 'LLIL_INTRINSIC([r3,spefscr],__efsmax,[LLIL_REG.d(r4),LLIL_REG.d(r5),LLIL_REG.d(r3),LLIL_REG.d(spefscr)])'),
+    (b'\x10\x64\x2a\xb1', 'LLIL_INTRINSIC([r3,spefscr],__efsmin,[LLIL_REG.d(r4),LLIL_REG.d(r5),LLIL_REG.d(r3),LLIL_REG.d(spefscr)])'),
+    (b'\x10\x64\x2a\xc3', 'LLIL_INTRINSIC([r3,spefscr],__efsmsub,[LLIL_REG.d(r4),LLIL_REG.d(r5),LLIL_REG.d(r3),LLIL_REG.d(spefscr)])'),
+    (b'\x10\x64\x2a\xc8', 'LLIL_INTRINSIC([r3,spefscr],__efsmul,[LLIL_REG.d(r4),LLIL_REG.d(r5),LLIL_REG.d(r3),LLIL_REG.d(spefscr)])'),
+    (b'\x10\x64\x02\xc5', 'LLIL_INTRINSIC([r3,spefscr],__efsnabs,[LLIL_REG.d(r4),LLIL_REG.d(r3),LLIL_REG.d(spefscr)])'),
+    (b'\x10\x64\x02\xc6', 'LLIL_INTRINSIC([r3,spefscr],__efsneg,[LLIL_REG.d(r4),LLIL_REG.d(r3),LLIL_REG.d(spefscr)])'),
+    (b'\x10\x64\x2a\xca', 'LLIL_INTRINSIC([r3,spefscr],__efsnmadd,[LLIL_REG.d(r4),LLIL_REG.d(r5),LLIL_REG.d(r3),LLIL_REG.d(spefscr)])'),
+    (b'\x10\x64\x2a\xcb', 'LLIL_INTRINSIC([r3,spefscr],__efsnmsub,[LLIL_REG.d(r4),LLIL_REG.d(r5),LLIL_REG.d(r3),LLIL_REG.d(spefscr)])'),
+    (b'\x10\x64\x02\xc7', 'LLIL_INTRINSIC([r3,spefscr],__efssqrt,[LLIL_REG.d(r4),LLIL_REG.d(r3),LLIL_REG.d(spefscr)])'),
+    (b'\x10\x64\x2a\xc1', 'LLIL_INTRINSIC([r3,spefscr],__efssub,[LLIL_REG.d(r4),LLIL_REG.d(r5),LLIL_REG.d(r3),LLIL_REG.d(spefscr)])'),
+    (b'\x11\x04\x2a\xde', 'LLIL_INTRINSIC([cr2lt,cr2gt,cr2eq,cr2so,spefscr],__efststeq,[LLIL_REG.d(r4),LLIL_REG.d(r5),LLIL_FLAG(cr2lt),LLIL_FLAG(cr2gt),LLIL_FLAG(cr2eq),LLIL_FLAG(cr2so),LLIL_REG.d(spefscr)])'),
+    (b'\x11\x04\x2a\xdc', 'LLIL_INTRINSIC([cr2lt,cr2gt,cr2eq,cr2so,spefscr],__efststgt,[LLIL_REG.d(r4),LLIL_REG.d(r5),LLIL_FLAG(cr2lt),LLIL_FLAG(cr2gt),LLIL_FLAG(cr2eq),LLIL_FLAG(cr2so),LLIL_REG.d(spefscr)])'),
+    (b'\x11\x04\x2a\xdd', 'LLIL_INTRINSIC([cr2lt,cr2gt,cr2eq,cr2so,spefscr],__efststlt,[LLIL_REG.d(r4),LLIL_REG.d(r5),LLIL_FLAG(cr2lt),LLIL_FLAG(cr2gt),LLIL_FLAG(cr2eq),LLIL_FLAG(cr2so),LLIL_REG.d(spefscr)])'),
+]
+test_cases.extend(
+    (arch_name, data, expected)
+    for arch_name in ('ppc_spe', 'ppcvle')
+    for data, expected in efs_test_cases
+)
+test_cases.extend([
+    ('ppc_spe', b'\x38\x60\x00\x07', 'LLIL_SET_REG.d(r3,LLIL_CONST.d(0x7))'),
+    ('ppcvle', b'\x48\x73', 'LLIL_SET_REG.d(r3,LLIL_CONST.d(0x7))'),
+    # Two-byte instructions on both sides of a four-byte EFS instruction.
+    # The input return must survive; only the extra fence is removed.
+    ('ppcvle', b'\x48\x73\x10\x64\x2a\xc0\x48\x73\x00\x04',
+     'LLIL_SET_REG.d(r3,LLIL_CONST.d(0x7)); '
+     'LLIL_INTRINSIC([r3,spefscr],__efsadd,[LLIL_REG.d(r4),LLIL_REG.d(r5),LLIL_REG.d(r3),LLIL_REG.d(spefscr)]); '
+     'LLIL_SET_REG.d(r3,LLIL_CONST.d(0x7)); LLIL_RET(LLIL_REG.d(lr))'),
+])
+
 import sys
 import binaryninja
 from binaryninja import binaryview
@@ -80,19 +132,26 @@ def il2str(il):
 
 
 def instr_to_il(data, arch_name):
-    # blr return fence, in the architecture's byte order
-    RETURN = b'\x20\x00\x80\x4e' if arch_name.endswith(
-        '_le') else b'\x4e\x80\x00\x20'
+    # VLE needs the two-byte se_blr, not a standard PowerPC blr.
+    if arch_name == 'ppcvle':
+        return_fence = b'\x00\x04'
+    elif arch_name.endswith('_le'):
+        return_fence = b'\x20\x00\x80\x4e'
+    else:
+        return_fence = b'\x4e\x80\x00\x20'
     platform = binaryninja.Architecture[arch_name].standalone_platform
-    with binaryview.BinaryView.new(data + RETURN) as bv:
+    with binaryview.BinaryView.new(data + return_fence) as bv:
         bv.add_function(0, plat=platform)
         bv.update_analysis_and_wait()
-        assert len(bv.functions) == 1
+        functions = bv.functions
+        assert len(functions) == 1
+        # Keep the Function owner alive while traversing its lifted IL.
+        func = functions[0]
 
         # Exclude only the appended fence, preserving returns in the input itself.
         return '; '.join(
             il2str(il)
-            for block in bv.functions[0].lifted_il
+            for block in func.lifted_il
             for il in block
             if il.address < len(data))
 
@@ -125,6 +184,16 @@ def fail_test(message):
 
 
 def check_il(test_i, arch_name, data, expected, actual):
+    if not expected.strip():
+        fail_test(
+            'EMPTY EXPECTED LLIL AT TEST %s (%s)!\n\t   input: %s'
+            % (test_i, arch_name, data.hex()))
+
+    if not actual.strip():
+        fail_test(
+            'EMPTY ACTUAL LLIL AT TEST %s (%s)!\n\t   input: %s'
+            % (test_i, arch_name, data.hex()))
+
     if '?' in expected:
         fail_test(
             'INVALID EXPECTED LLIL AT TEST %s (%s)!\n\t   input: %s\n\texpected: %s'

@@ -232,6 +232,14 @@ extern "C" {
 		PPC_REG_FPSCR,
 		PPC_REG_MSR,
 		PPC_REG_SPEFSCR,
+		PPC_REG_SRR0,
+		PPC_REG_SRR1,
+		PPC_REG_CSRR0,
+		PPC_REG_CSRR1,
+		PPC_REG_DSRR0,
+		PPC_REG_DSRR1,
+		PPC_REG_MCSRR0,
+		PPC_REG_MCSRR1,
 	};
 
 #ifndef __cplusplus
@@ -1840,6 +1848,8 @@ extern "C" {
 		PPC_ID_SPE_EFSMAX,
 		PPC_ID_SPE_EFSMIN,
 		PPC_ID_SPE_EFSSQRT,
+		PPC_ID_VLE_E_LDVMCSRRW,
+		PPC_ID_VLE_E_STMVMCSRRW,
 	};
 
 #ifndef __cplusplus

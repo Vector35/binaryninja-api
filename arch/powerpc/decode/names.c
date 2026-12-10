@@ -41,6 +41,14 @@ const char* PowerPCRegisterName(uint32_t regId)
 		case PPC_REG_FPSCR: return "fpscr";
 		case PPC_REG_MSR: return "msr";
 		case PPC_REG_SPEFSCR: return "spefscr";
+		case PPC_REG_SRR0: return "srr0";
+		case PPC_REG_SRR1: return "srr1";
+		case PPC_REG_CSRR0: return "csrr0";
+		case PPC_REG_CSRR1: return "csrr1";
+		case PPC_REG_DSRR0: return "dsrr0";
+		case PPC_REG_DSRR1: return "dsrr1";
+		case PPC_REG_MCSRR0: return "mcsrr0";
+		case PPC_REG_MCSRR1: return "mcsrr1";
 		case PPC_REG_LR: return "lr";
 		case PPC_REG_CTR: return "ctr";
 		case PPC_REG_CARRY: return "ca";

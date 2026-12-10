@@ -124,12 +124,14 @@ impl Segment {
         start..end
     }
 
+    /// The range of the segment's data in the parent binary view, or `None` if the segment has no
+    /// data there.
     pub fn parent_backing(&self) -> Option<Range<u64>> {
         let start = unsafe { BNSegmentGetDataOffset(self.handle) };
-        let end = unsafe { BNSegmentGetDataEnd(self.handle) };
+        let length = unsafe { BNSegmentGetDataLength(self.handle) };
 
-        if start != end {
-            Some(start..end)
+        if length != 0 {
+            Some(start..start.checked_add(length)?)
         } else {
             None
         }

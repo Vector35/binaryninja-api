@@ -26,18 +26,12 @@ if(NOT HEADLESS)
     add_subdirectory(ui)
 endif()
 
-if(NOT DEMO)
-    # Non-DEMO uses --no-default-features to exclude test artifacts
-    set(CARGO_ARGS "--no-default-features")
-endif()
-
 bn_add_rust_crate(
     TARGET ${PROJECT_NAME}
     CRATE warp_ninja
     WORKSPACE ${BN_API_SOURCE_DIR}
     OUTPUT_TYPE SHARED
     OUTPUT_DIR ${BN_PLUGIN_OUTPUT_DIR}
-    CARGO_ARGS ${CARGO_ARGS}
     GROUP plugins
     DEMO_STATIC
     EXTRA_SOURCES

@@ -673,6 +673,12 @@ class HighLevelILInstruction(BaseILInstruction):
 		return mlil.possible_values
 
 	@property
+	def pointer_target(self) -> 'variable.RegisterValue':
+		"""Absolute target of a typed pointer at this use; ``value`` remains encoded."""
+		return variable.RegisterValue.from_BNRegisterValue(
+			core.BNGetHighLevelILExprPointerTarget(self.function.handle, self.expr_index), self.function.arch)
+
+	@property
 	def expr_type(self) -> Optional['types.Type']:
 		"""Type of expression"""
 		result = core.BNGetHighLevelILExprType(self.function.handle, self.expr_index)

@@ -16539,6 +16539,7 @@ namespace BinaryNinja {
 		std::set<size_t> GetHighLevelILExprIndexes(size_t expr) const;
 
 		Confidence<Ref<Type>> GetExprType(size_t expr);
+		RegisterValue GetExprPointerTarget(size_t expr);
 		Confidence<Ref<Type>> GetExprType(const MediumLevelILInstruction& expr);
 
 		/*! SetExprType sets the type of a given expression.
@@ -16858,6 +16859,7 @@ namespace BinaryNinja {
 		std::vector<DisassemblyTextLine> GetInstructionText(size_t i, DisassemblySettings* settings = nullptr);
 
 		Confidence<Ref<Type>> GetExprType(size_t expr);
+		RegisterValue GetExprPointerTarget(size_t expr);
 		Confidence<Ref<Type>> GetExprType(const HighLevelILInstruction& expr);
 
 		/*! SetExprType sets the type of a given expression.
@@ -19730,6 +19732,20 @@ namespace BinaryNinja {
 			\return The platform namee
 		*/
 		std::string GetName() const;
+
+		/*! Register a pure pointer translator before analysis starts. The first input is a logical
+		    pointer and the remaining inputs are the context operands of a PointerTranslationIntrinsicClass
+		    intrinsic. Return an undetermined RegisterValue when the address is not uniquely known.
+		    The callback must be thread-safe and must not query or trigger analysis. Registration is
+		    immutable; returns false if a translator is already registered. Other platforms inherit
+		    the architecture's standalone translator unless they register their own.
+		*/
+		bool RegisterPointerTranslator(std::function<RegisterValue(const std::vector<RegisterValue>&)> translator,
+			const std::vector<uint32_t>& contextRegisters = {});
+		RegisterValue TranslatePointer(const std::vector<RegisterValue>& inputs) const;
+		std::vector<uint32_t> GetPointerTranslationRegisters() const;
+		RegisterValue ResolvePointerTarget(Type* type, const RegisterValue& encoded,
+			const std::vector<RegisterValue>& context) const;
 
 		/*! Register a Platform
 

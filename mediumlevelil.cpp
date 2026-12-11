@@ -790,6 +790,12 @@ RegisterValue MediumLevelILFunction::GetSSAVarValue(const SSAVariable& var)
 }
 
 
+RegisterValue MediumLevelILFunction::GetExprPointerTarget(size_t expr)
+{
+	return RegisterValue::FromAPIStruct(BNGetMediumLevelILExprPointerTarget(m_object, expr));
+}
+
+
 RegisterValue MediumLevelILFunction::GetExprValue(size_t expr)
 {
 	BNRegisterValue value = BNGetMediumLevelILExprValue(m_object, expr);

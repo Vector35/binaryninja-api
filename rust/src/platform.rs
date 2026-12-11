@@ -23,6 +23,7 @@ use crate::{
         QualifiedName, QualifiedNameAndType, Type, TypeContainer, TypeLibrary, TypeParserError,
         TypeParserErrorSeverity, TypeParserResult,
     },
+    variable::RegisterValue,
 };
 use binaryninjacore_sys::*;
 use std::fmt::Debug;
@@ -171,6 +172,118 @@ impl Platform {
     /// but some platforms like Linux x86_64 x32 ABI have differing address sizes from architecture.
     pub fn address_size(&self) -> usize {
         unsafe { BNGetPlatformAddressSize(self.handle) }
+    }
+
+    /// Register once, before analysis, a pure logical-to-absolute pointer translator.
+    /// The first input is the logical pointer; remaining inputs are explicit context
+    /// operands of a pointer translation intrinsic. Return `None` when not uniquely known.
+    /// The callback must not query or trigger analysis. Without a callback, translation
+    /// falls back to the architecture's standalone platform.
+    pub fn register_pointer_translator<F>(&self, translator: F) -> bool
+    where
+        F: Fn(&[RegisterValue]) -> Option<RegisterValue> + Send + Sync + 'static,
+    {
+        self.register_pointer_translator_with_registers(&[], translator)
+    }
+
+    /// Register a translator and its ordered register dependencies for typed logical pointers.
+    pub fn register_pointer_translator_with_registers<F>(
+        &self,
+        registers: &[u32],
+        translator: F,
+    ) -> bool
+    where
+        F: Fn(&[RegisterValue]) -> Option<RegisterValue> + Send + Sync + 'static,
+    {
+        extern "C" fn translate<F>(
+            ctxt: *mut ffi::c_void,
+            inputs: *const BNRegisterValue,
+            count: usize,
+            result: *mut BNRegisterValue,
+        ) -> bool
+        where
+            F: Fn(&[RegisterValue]) -> Option<RegisterValue> + Send + Sync + 'static,
+        {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+                let values: Vec<_> = std::slice::from_raw_parts(inputs, count)
+                    .iter()
+                    .copied()
+                    .map(RegisterValue::from)
+                    .collect();
+                if let Some(value) = (&*(ctxt as *const F))(&values) {
+                    *result = value.into();
+                    true
+                } else {
+                    false
+                }
+            }))
+            .unwrap_or(false)
+        }
+        extern "C" fn free<F>(ctxt: *mut ffi::c_void) {
+            unsafe { drop(Box::from_raw(ctxt as *mut F)) }
+        }
+        let callbacks = BNPlatformPointerTranslator {
+            context: Box::into_raw(Box::new(translator)) as *mut ffi::c_void,
+            contextRegisters: registers.as_ptr(),
+            contextRegisterCount: registers.len(),
+            freeObject: Some(free::<F>),
+            translatePointer: Some(translate::<F>),
+        };
+        if unsafe { BNRegisterPlatformPointerTranslator(self.handle, &callbacks) } {
+            true
+        } else {
+            free::<F>(callbacks.context);
+            false
+        }
+    }
+
+    /// Evaluate pointer translation using an explicit input snapshot.
+    pub fn translate_pointer(&self, inputs: &[RegisterValue]) -> Option<RegisterValue> {
+        let values: Vec<BNRegisterValue> = inputs.iter().copied().map(Into::into).collect();
+        let mut result = BNRegisterValue {
+            state: BNRegisterValueType::UndeterminedValue,
+            value: 0,
+            offset: 0,
+            size: 0,
+        };
+        unsafe {
+            BNGetPlatformTranslatedPointer(self.handle, values.as_ptr(), values.len(), &mut result)
+                .then(|| result.into())
+        }
+    }
+
+    /// Ordered register context for typed platform-logical pointers.
+    pub fn pointer_translation_registers(&self) -> Vec<u32> {
+        unsafe {
+            let mut count = 0;
+            let registers = BNGetPlatformPointerTranslationRegisters(self.handle, &mut count);
+            let result = std::slice::from_raw_parts(registers, count).to_vec();
+            BNFreeRegisterList(registers);
+            result
+        }
+    }
+
+    /// Resolve a typed pointer without changing its encoded value or width.
+    /// Context follows `pointer_translation_registers` order. Logical zero remains null.
+    pub fn resolve_pointer_target(
+        &self,
+        pointer_type: &Type,
+        encoded: RegisterValue,
+        context: &[RegisterValue],
+    ) -> Option<RegisterValue> {
+        let values: Vec<BNRegisterValue> = context.iter().copied().map(Into::into).collect();
+        let mut result = BNRegisterValue::default();
+        unsafe {
+            BNResolvePlatformPointerTarget(
+                self.handle,
+                pointer_type.handle,
+                &encoded.into(),
+                values.as_ptr(),
+                values.len(),
+                &mut result,
+            )
+            .then(|| result.into())
+        }
     }
 
     pub fn type_container(&self) -> TypeContainer {

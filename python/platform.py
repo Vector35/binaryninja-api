@@ -22,7 +22,7 @@ import os
 import ctypes
 import traceback
 import warnings
-from typing import List, Dict, Optional, Tuple, Any
+from typing import List, Dict, Optional, Tuple, Any, Callable
 
 # Binary Ninja components
 import binaryninja
@@ -114,6 +114,80 @@ class Platform(metaclass=_PlatformMetaClass):
 	global_reg_types = {} # opportunity for plugin to provide default types for the entry value of global registers
 
 	_registered_platforms = []
+	_registered_pointer_translators = {}
+
+	def register_pointer_translator(self, translator: Callable[[List['binaryninja.RegisterValue']], Optional['binaryninja.RegisterValue']],
+	                                context_regs: Optional[List[str]] = None) -> bool:
+		"""Register once, before analysis, a pure logical-to-absolute pointer translator.
+
+		The first input is the logical pointer. Remaining inputs are the explicit context
+		operands of a PointerTranslationIntrinsicClass intrinsic. Return None or an
+		undetermined RegisterValue unless the absolute address is uniquely known.
+		Callbacks must be thread-safe and must not query or trigger analysis. Platforms
+		without a translator inherit their architecture's standalone translator.
+
+		``context_regs`` declares the ordered register inputs for typed
+		``__based(platform)`` pointers. Core snapshots these registers at each use;
+		ordinary integer and absolute-pointer types are not translated.
+		"""
+		callbacks = core.BNPlatformPointerTranslator()
+		registers = (ctypes.c_uint32 * len(context_regs or []))(
+			*(self.arch.get_reg_index(reg) for reg in (context_regs or [])))
+		callbacks.contextRegisters = registers
+		callbacks.contextRegisterCount = len(registers)
+		key = id(callbacks)
+
+		def translate(ctxt, inputs, count, result):
+			try:
+				values = [binaryninja.RegisterValue.from_BNRegisterValue(inputs[i]) for i in range(count)]
+				value = translator(values)
+				if value is None:
+					return False
+				result[0] = value._to_core_struct()
+				return True
+			except Exception:
+				log_error_for_exception("Unhandled Python exception in Platform pointer translator")
+				return False
+
+		def free(ctxt):
+			Platform._registered_pointer_translators.pop(key, None)
+
+		callbacks.translatePointer = callbacks.translatePointer.__class__(translate)
+		callbacks.freeObject = callbacks.freeObject.__class__(free)
+		Platform._registered_pointer_translators[key] = callbacks
+		if core.BNRegisterPlatformPointerTranslator(self.handle, callbacks):
+			return True
+		Platform._registered_pointer_translators.pop(key, None)
+		return False
+
+	def translate_pointer(self, inputs: List['binaryninja.RegisterValue']) -> 'binaryninja.RegisterValue':
+		"""Evaluate this platform's pointer translation using an explicit input snapshot."""
+		values = (core.BNRegisterValue * len(inputs))(*(value._to_core_struct() for value in inputs))
+		result = core.BNRegisterValue()
+		core.BNGetPlatformTranslatedPointer(self.handle, values, len(inputs), result)
+		return binaryninja.RegisterValue.from_BNRegisterValue(result)
+
+	@property
+	def pointer_translation_regs(self) -> List[str]:
+		"""Register context, in callback input order, used for typed logical pointers."""
+		count = ctypes.c_size_t()
+		registers = core.BNGetPlatformPointerTranslationRegisters(self.handle, count)
+		try:
+			return [self.arch.get_reg_name(registers[i]) for i in range(count.value)]
+		finally:
+			core.BNFreeRegisterList(registers)
+
+	def resolve_pointer_target(self, pointer_type: 'types.Type', encoded: 'binaryninja.RegisterValue',
+	                           context: List['binaryninja.RegisterValue']) -> 'binaryninja.RegisterValue':
+		"""Resolve a typed pointer without changing its encoded value or representation width.
+
+		``context`` follows ``pointer_translation_regs`` order. Logical zero remains
+		null; missing or ambiguous context returns an undetermined value.
+		"""
+		values = (core.BNRegisterValue * len(context))(*(value._to_core_struct() for value in context))
+		result = core.BNRegisterValue()
+		core.BNResolvePlatformPointerTarget(self.handle, pointer_type.handle, encoded._to_core_struct(), values, len(context), result)
+		return binaryninja.RegisterValue.from_BNRegisterValue(result)
 
 	def __init__(self, arch: Optional['architecture.Architecture'] = None, handle=None):
 		if handle is None:

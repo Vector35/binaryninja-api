@@ -718,6 +718,12 @@ class MediumLevelILInstruction(BaseILInstruction):
 		return result
 
 	@property
+	def pointer_target(self) -> variable.RegisterValue:
+		"""Absolute target of a typed pointer at this use; ``value`` remains its encoded representation."""
+		return variable.RegisterValue.from_BNRegisterValue(
+			core.BNGetMediumLevelILExprPointerTarget(self.function.handle, self.expr_index), self.function.arch)
+
+	@property
 	def branch_dependence(self) -> Mapping[int, ILBranchDependence]:
 		"""Set of branching instructions that must take the true or false path to reach this instruction"""
 		count = ctypes.c_ulonglong()

@@ -1295,6 +1295,11 @@ impl MediumLevelILInstruction {
         unsafe { BNGetMediumLevelILExprValue(self.function.handle, self.expr_index.0) }.into()
     }
 
+    /// Absolute target of a typed pointer at this use. `value()` retains the encoded representation.
+    pub fn pointer_target(&self) -> RegisterValue {
+        unsafe { BNGetMediumLevelILExprPointerTarget(self.function.handle, self.expr_index.0) }.into()
+    }
+
     /// Returns the [`BasicBlock`] containing the given [`MediumLevelILInstruction`].
     pub fn basic_block(&self) -> Option<Ref<BasicBlock<MediumLevelILBlock>>> {
         // TODO: We might be able to .expect this if we guarantee that self.index is valid.

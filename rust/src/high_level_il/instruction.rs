@@ -1063,6 +1063,11 @@ impl HighLevelILInstruction {
         unsafe { Array::new(lines, count, ()) }
     }
 
+    /// Absolute target of a typed pointer at this use, without changing its encoded representation.
+    pub fn pointer_target(&self) -> RegisterValue {
+        unsafe { BNGetHighLevelILExprPointerTarget(self.function.handle, self.expr_index.0) }.into()
+    }
+
     /// Type of expression
     pub fn expr_type(&self) -> Option<Conf<Ref<Type>>> {
         let result = unsafe { BNGetHighLevelILExprType(self.function.handle, self.expr_index.0) };

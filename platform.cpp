@@ -33,6 +33,76 @@ Platform::Platform(BNPlatform* platform)
 CorePlatform::CorePlatform(BNPlatform* platform) : Platform(platform) {}
 
 
+bool Platform::RegisterPointerTranslator(std::function<RegisterValue(const vector<RegisterValue>&)> translator,
+	const vector<uint32_t>& contextRegisters)
+{
+	using Translator = std::function<RegisterValue(const vector<RegisterValue>&)>;
+	if (!translator)
+		return false;
+	BNPlatformPointerTranslator callbacks {};
+	callbacks.contextRegisters = contextRegisters.data();
+	callbacks.contextRegisterCount = contextRegisters.size();
+	callbacks.context = new Translator(std::move(translator));
+	callbacks.freeObject = [](void* ctxt) { delete static_cast<Translator*>(ctxt); };
+	callbacks.translatePointer = [](void* ctxt, const BNRegisterValue* inputs, size_t count, BNRegisterValue* result) {
+		try
+		{
+			vector<RegisterValue> values;
+			values.reserve(count);
+			for (size_t i = 0; i < count; i++)
+				values.push_back(RegisterValue::FromAPIStruct(inputs[i]));
+			auto value = (*static_cast<Translator*>(ctxt))(values);
+			*result = value.ToAPIStruct();
+			return value.IsConstant();
+		}
+		catch (...)
+		{
+			return false;
+		}
+	};
+	if (BNRegisterPlatformPointerTranslator(m_object, &callbacks))
+		return true;
+	callbacks.freeObject(callbacks.context);
+	return false;
+}
+
+
+RegisterValue Platform::TranslatePointer(const vector<RegisterValue>& inputs) const
+{
+	vector<BNRegisterValue> values;
+	values.reserve(inputs.size());
+	for (auto input : inputs)
+		values.push_back(input.ToAPIStruct());
+	BNRegisterValue result {};
+	BNGetPlatformTranslatedPointer(m_object, values.data(), values.size(), &result);
+	return RegisterValue::FromAPIStruct(result);
+}
+
+
+vector<uint32_t> Platform::GetPointerTranslationRegisters() const
+{
+	size_t count;
+	auto registers = BNGetPlatformPointerTranslationRegisters(m_object, &count);
+	vector<uint32_t> result(registers, registers + count);
+	BNFreeRegisterList(registers);
+	return result;
+}
+
+
+RegisterValue Platform::ResolvePointerTarget(Type* type, const RegisterValue& encoded,
+	const vector<RegisterValue>& context) const
+{
+	vector<BNRegisterValue> values;
+	for (auto value : context)
+		values.push_back(value.ToAPIStruct());
+	auto encodedValue = encoded;
+	auto apiEncoded = encodedValue.ToAPIStruct();
+	BNRegisterValue result {};
+	BNResolvePlatformPointerTarget(m_object, type->GetObject(), &apiEncoded, values.data(), values.size(), &result);
+	return RegisterValue::FromAPIStruct(result);
+}
+
+
 Platform::Platform(Architecture* arch, const string& name)
 {
 	BNCustomPlatform plat;

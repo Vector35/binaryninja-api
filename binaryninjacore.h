@@ -1013,6 +1013,8 @@ extern "C"
 		RelativeToConstantPointerBaseType,
 		RelativeToBinaryStartPointerBaseType,
 		RelativeToVariableAddressPointerBaseType,
+		// Encoded pointer whose target is interpreted by the owning platform.
+		PlatformLogicalPointerBaseType,
 	};
 
 	// Caution: these enumeration values are used a lookups into the static NameTypeStrings in the core
@@ -1218,7 +1220,10 @@ extern "C"
 	BN_ENUM(uint8_t, BNIntrinsicClass)
 	{
 		GeneralIntrinsicClass,
-		MemoryIntrinsicClass
+		MemoryIntrinsicClass,
+		// A pure, single-output logical-to-absolute pointer translation. The first
+		// input is the logical pointer; remaining inputs are explicit context values.
+		PointerTranslationIntrinsicClass
 	};
 
 	BN_ENUM(uint8_t, BNInlineDuringAnalysis)
@@ -2337,6 +2342,22 @@ extern "C"
 		uint32_t (*getLinearSweepAnalysisCapabilities)(void* ctxt);
 		bool (*supportsStandaloneInstructionDecoding)(void* ctxt);
 	} BNCustomArchitecture;
+
+	typedef struct BNPlatformPointerTranslator
+	{
+		void* context;
+		// Borrowed during registration; copied by core. Used in this order after
+		// the encoded pointer when interpreting typed logical pointers.
+		const uint32_t* contextRegisters;
+		size_t contextRegisterCount;
+		// Optional. Called when the owning platform releases the translator.
+		void (*freeObject)(void* ctxt);
+		// Pure, thread-safe evaluation of borrowed input values. Inputs may be
+		// unknown; return false unless the result is uniquely known. Only constant
+		// values are accepted and are normalized to ConstantPointerValue. Do not
+		// query or trigger analysis from this callback.
+		bool (*translatePointer)(void* ctxt, const BNRegisterValue* inputs, size_t count, BNRegisterValue* result);
+	} BNPlatformPointerTranslator;
 
 	typedef struct BNCustomPlatform
 	{
@@ -7640,6 +7661,7 @@ extern "C"
 	BINARYNINJACOREAPI BNRegisterValue BNGetMediumLevelILSSAVarValue(
 	    BNMediumLevelILFunction* func, const BNVariable* var, size_t version);
 	BINARYNINJACOREAPI BNRegisterValue BNGetMediumLevelILExprValue(BNMediumLevelILFunction* func, size_t expr);
+	BINARYNINJACOREAPI BNRegisterValue BNGetMediumLevelILExprPointerTarget(BNMediumLevelILFunction* func, size_t expr);
 	BINARYNINJACOREAPI BNPossibleValueSet BNGetMediumLevelILPossibleSSAVarValues(BNMediumLevelILFunction* func,
 	    const BNVariable* var, size_t version, size_t instr, BNDataFlowQueryOption* options, size_t optionCount);
 	BINARYNINJACOREAPI BNPossibleValueSet BNGetMediumLevelILPossibleExprValues(
@@ -7763,6 +7785,7 @@ extern "C"
 	    BNHighLevelILFunction* func, size_t expr, bool asFullAst, size_t* count, BNDisassemblySettings* settings);
 
 	BINARYNINJACOREAPI BNTypeWithConfidence BNGetHighLevelILExprType(BNHighLevelILFunction* func, size_t expr);
+	BINARYNINJACOREAPI BNRegisterValue BNGetHighLevelILExprPointerTarget(BNHighLevelILFunction* func, size_t expr);
 	BINARYNINJACOREAPI void BNSetHighLevelILExprType(BNHighLevelILFunction* func, size_t expr, BNTypeWithConfidence* type);
 
 	BINARYNINJACOREAPI BNBasicBlock** BNGetHighLevelILBasicBlockList(BNHighLevelILFunction* func, size_t* count);
@@ -8671,6 +8694,14 @@ extern "C"
 	BINARYNINJACOREAPI BNPlatform* BNCreatePlatformWithTypes(
 	    BNArchitecture* arch, const char* name, const char* typeFile, const char** includeDirs, size_t includeDirCount);
 	BINARYNINJACOREAPI BNPlatform* BNCreateCustomPlatform(BNArchitecture* arch, const char* name, BNCustomPlatform* impl);
+	// Register once, before analysis. On success the platform owns the callback context.
+	BINARYNINJACOREAPI bool BNRegisterPlatformPointerTranslator(BNPlatform* platform, const BNPlatformPointerTranslator* translator);
+	BINARYNINJACOREAPI bool BNGetPlatformTranslatedPointer(BNPlatform* platform, const BNRegisterValue* inputs, size_t count, BNRegisterValue* result);
+	BINARYNINJACOREAPI uint32_t* BNGetPlatformPointerTranslationRegisters(BNPlatform* platform, size_t* count);
+	// The encoded value and context are not modified. Logical null pointers (zero)
+	// remain null; other logical values are resolved through the platform translator.
+	BINARYNINJACOREAPI bool BNResolvePlatformPointerTarget(BNPlatform* platform, BNType* type,
+		const BNRegisterValue* encoded, const BNRegisterValue* context, size_t count, BNRegisterValue* result);
 	BINARYNINJACOREAPI BNPlatform* BNCreateCustomPlatformWithTypes(
 	    BNArchitecture* arch, const char* name, BNCustomPlatform* impl,
 			const char* typeFile, const char** includeDirs, size_t includeDirCount);

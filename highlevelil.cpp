@@ -526,6 +526,12 @@ vector<DisassemblyTextLine> HighLevelILFunction::GetInstructionText(size_t i, Di
 }
 
 
+RegisterValue HighLevelILFunction::GetExprPointerTarget(size_t expr)
+{
+	return RegisterValue::FromAPIStruct(BNGetHighLevelILExprPointerTarget(m_object, expr));
+}
+
+
 Confidence<Ref<Type>> HighLevelILFunction::GetExprType(size_t expr)
 {
 	BNTypeWithConfidence result = BNGetHighLevelILExprType(m_object, expr);

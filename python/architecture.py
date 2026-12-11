@@ -626,6 +626,7 @@ class IntrinsicInfo:
 	inputs: List[IntrinsicInput]
 	outputs: List['types.Type']
 	index: Optional[int] = None
+	intrinsic_class: IntrinsicClass = IntrinsicClass.GeneralIntrinsicClass
 
 	def __repr__(self):
 		return f"<intrinsic: {repr(self.inputs)} -> {repr(self.outputs)}>"
@@ -1053,7 +1054,8 @@ class Architecture(metaclass=_ArchitectureMetaClass):
 					elif isinstance(info.inputs[i], tuple):
 						info.inputs[i] = IntrinsicInput(info.inputs[i][0], info.inputs[i][1])
 
-				info = IntrinsicInfo(info.inputs, info.outputs, intrinsic_index)
+				info = IntrinsicInfo(info.inputs, info.outputs, intrinsic_index, info.intrinsic_class)
+				self._intrinsic_class_by_index[intrinsic_index] = info.intrinsic_class
 				self._intrinsics[intrinsic] = intrinsic_index
 				self._intrinsics_by_index[intrinsic_index] = (intrinsic, info)
 				intrinsic_index = IntrinsicIndex(intrinsic_index + 1)
@@ -3034,7 +3036,7 @@ class CoreArchitecture(Architecture):
 			core.BNFreeOutputTypeList(outputs, output_count.value)
 			if intrinsic_class is not IntrinsicClass.GeneralIntrinsicClass:
 				self._intrinsic_class_by_index[intrinsics[i]] = intrinsic_class
-			self._intrinsics_info[name] = IntrinsicInfo(input_list, output_list)
+			self._intrinsics_info[name] = IntrinsicInfo(input_list, output_list, intrinsic_class=intrinsic_class)
 			self._intrinsics[name] = intrinsics[i]
 			self._intrinsics_by_index[intrinsics[i]] = (name, self._intrinsics_info[name])
 			self.intrinsics[name] = self._intrinsics_info[name]

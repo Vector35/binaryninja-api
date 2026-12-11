@@ -13,16 +13,43 @@ Binary Ninja provides two MCP server variants:
 
 The exact tool list may change as the MCP server develops, but both server variants expose tools in the following broad categories:
 
-- **File and view management**: list open files and databases, open a file or database, close or save an open item, list BinaryViews, and select the active BinaryView.
+- **File and view management**: list and open binaries, databases, and projects; select a view type when opening a binary; save or close an open binary.
 - **Analysis control**: inspect analysis status, start an analysis update, run analysis and wait for completion, or abort active analysis work.
-- **Binary overview**: request a compact triage summary of the active BinaryView, including entry point, segment, section, symbol, function, string, and data variable counts.
+- **Binary overview**: request a compact triage summary of a BinaryView, including entry point, segment, section, symbol, function, string, and data variable counts.
 - **Program structure**: list entry points, segments, sections, symbols, imports, exports, relocations, data variables, and strings.
-- **Memory inspection**: read bytes from the active BinaryView and receive the result as hex and base64.
+- **Memory inspection**: read bytes from a BinaryView and receive the result as hex and base64.
 - **Function inspection**: list and search functions, request function metadata, render disassembly, render decompiled Pseudo C, render IL, inspect basic blocks, callers, callees, cross-references, stack layout, and complexity metrics.
+- **Analysis edits**: create functions, bookmarks, and tags, and edit existing analysis information such as comments, symbols, and function prototypes.
 
 Use your MCP client's tool listing UI or command to see the complete set of tools available in your installed Binary Ninja version.
 
 Plugins can add their own tools, which both server variants offer alongside the built-in ones. See [Writing MCP Tools](../dev/mcp-tools.md).
+
+### Creating Functions, Bookmarks, and Tags
+
+Pass a `binary` handle from `bn_binary_list` or `bn_binary_open` and an `address` expression to each of these tools:
+
+| Tool | Additional arguments and behavior |
+| --- | --- |
+| `bn_function_create` | Optional `platform` (defaults to the binary's platform). Creates a user function at a mapped address without changing the bytes. If a function already starts there on that platform, leaves it unchanged. |
+| `bn_bookmark_create` | Required non-blank `text` label. Creates a bookmark in the UI's Tags panel without assigning a numbered hotkey. The label must not start with an integer (use `Review 1`, not `1 Review`). |
+| `bn_tag_create` | Required `type` (the user tag category name); optional `text` and `icon`. Creates the category if the name is unused and uses `icon` only when creating it. An identical user tag at the same location is left unchanged. |
+
+Bookmarks and tags attach to an address within a function, using the architecture of the block at that address. If no analyzed block contains the address and you omit `function`, they attach to data. If you just opened a binary, use `bn_analysis_update_and_wait` before annotating code so placement can use the completed analysis.
+
+For example, call `bn_bookmark_create` with:
+
+```json
+{"binary": "<handle>", "address": "0x401020", "text": "Review initialization"}
+```
+
+If the call returns `ambiguous_function`, choose a location from `details.candidates` and retry with its `function` start address and any selectors needed. `arch` is the function's entry architecture; `addressArch` selects the block architecture when one function has blocks of different architectures at the target address. For example, to choose between functions with the same start and entry architecture on different platforms:
+
+```json
+{"binary": "<handle>", "address": "0x401020", "text": "Review initialization", "function": "0x401000", "platform": "linux-x86_64"}
+```
+
+To persist these edits headlessly, open an existing `.bndb` before editing and call `bn_binary_save` afterward. If you started from a raw binary, use the GUI to create the analysis database; the headless server cannot choose a Save As destination and can return `requires_user_choice`.
 
 ## Tool Calling Conventions
 
@@ -30,39 +57,28 @@ The MCP server exposes Binary Ninja state through a small set of identifiers and
 
 ### Handles
 
-Open files, projects, databases, and BinaryViews are identified by opaque handles returned from MCP tools:
+Pass a `binary` handle to tools that read or edit a binary. Get the handle from the `binary` column of `bn_binary_list` or from `binary.handle` in the result of `bn_binary_open` or `bn_project_file_open`. The handle identifies a specific BinaryView; selecting a different view in the GUI does not change which view a tool call targets. To open a different view of a file, pass `viewType` to the open tool.
 
-- `openItem` handles identify files, databases, or projects. Tools such as `bn_open_item_save` and `bn_open_item_close` use these handles.
-- `binaryView` handles identify BinaryViews for an open item. Use `bn_binary_view_list` to discover them and `bn_binary_view_set_active` to select one.
-
-Do not construct handles yourself. Treat them as session-scoped values returned by the server.
-
-Some BinaryViews may be listed as available but not yet created. Selecting one with `bn_binary_view_set_active` may create that view. When multiple BinaryViews are available for a file, use the `recommended` field from `bn_binary_view_list` or choose the view type you need before running read-only analysis tools.
-
-### Active BinaryView
-
-Most read-only tools operate on the active BinaryView rather than taking a `binaryView` parameter every time. If a tool returns `no_active_binary_view`, first call `bn_binary_view_list`, choose a view, and call `bn_binary_view_set_active`.
-
-In the GUI server, the active BinaryView follows the Binary Ninja UI unless an MCP client explicitly changes it. In the headless server, the active BinaryView is managed entirely through MCP tools.
+Project tools that take `project` use a separate handle from `bn_project_list` or `bn_project_open`. Treat both kinds of handles as opaque and session-scoped; do not construct them yourself.
 
 ### Address Expressions
 
-Address parameters are strings, not JSON numbers. They are parsed as Binary Ninja expressions in the active BinaryView, so clients can use plain addresses, symbols, and expressions supported by Binary Ninja.
+Address parameters are strings, not JSON numbers. They are parsed as Binary Ninja expressions in the BinaryView identified by `binary`, so clients can use plain addresses, symbols, and expressions supported by Binary Ninja.
 
-Binary-view-domain numeric parameters, such as byte counts for memory reads and ranges, accept either JSON integers or strings when the tool input schema advertises them. JSON integers are consumed directly. String values are parsed as Binary Ninja expressions in the active BinaryView. Binary Ninja expression syntax applies to string values; use `0n` for decimal strings when needed, for example `0n64`.
+Binary-view-domain numeric parameters, such as byte counts for memory reads and ranges, accept either JSON integers or strings when the tool input schema advertises them. JSON integers are consumed directly. String values are parsed as Binary Ninja expressions in the selected BinaryView. Use `0n` for decimal strings when needed, for example `0n64`.
 
 Examples:
 
 ```json
-{"address": "0x401000", "length": 64}
+{"binary": "<handle>", "address": "0x401000", "length": 64}
 ```
 
 ```json
-{"function": "main"}
+{"binary": "<handle>", "function": "main"}
 ```
 
 ```json
-{"start": ".text", "length": "0n256"}
+{"binary": "<handle>", "start": ".text", "length": "0n256"}
 ```
 
 Use address expressions for fields named `address`, `start`, `end`, `function`, `symbol`, `comment`, and `datavar`. Use JSON integers or expression strings for byte-span input parameters such as `length` when the tool input schema advertises them. A `length` output column is returned metadata and does not imply that the tool accepts a `length` input. Metadata parameters such as pagination `offset` and `limit`, symbol `ordinal`, and collection caps such as `maxItems` are JSON integers only.
@@ -70,14 +86,16 @@ Use address expressions for fields named `address`, `start`, `end`, `function`, 
 Function tools identify a function by its start address expression:
 
 ```json
-{"function": "0x401000"}
+{"binary": "<handle>", "function": "0x401000"}
 ```
 
-If more than one function has the same start address, pass `arch` with the architecture name returned by function-listing tools:
+If functions at the same start address have different entry architectures, use `arch` to choose between them:
 
 ```json
-{"function": "0x401000", "arch": "x86_64"}
+{"binary": "<handle>", "function": "0x401000", "arch": "x86_64"}
 ```
+
+If they also share an entry architecture, this selector is still ambiguous. Bookmark and tag creation can additionally select a `platform`, as shown in [Creating Functions, Bookmarks, and Tags](#creating-functions-bookmarks-and-tags).
 
 ### Ranges, Queries, and Pagination
 
@@ -143,7 +161,7 @@ If `ui.mcp.port` is `0`, the operating system chooses a port when the server sta
 
 The standalone `binaryninja_mcp` server is for headless operation and uses stdio only. Configure your MCP client to launch `binaryninja_mcp` as a local command-line MCP server.
 
-The headless server opens and analyzes files without the GUI and exposes the same file manager and read-only BinaryView inspection tools as the GUI server.
+The headless server opens and analyzes files without the GUI and exposes the same built-in BinaryView inspection and editing tools as the GUI server. Some file operations that require a GUI choice are not available headlessly.
 
 Native Windows packages do not yet include `binaryninja_mcp.exe`. On Windows, connect to the built-in GUI MCP HTTP server instead. If you require the headless stdio server, install and run the Linux build of Binary Ninja under WSL and use the Linux `binaryninja_mcp` executable from that environment.
 

@@ -11,9 +11,10 @@ constexpr uint8_t FLAG_OVERFLOW = 2;
 constexpr uint8_t FLAG_ZERO = 3;
 constexpr uint8_t FLAG_E = 4;
 
-constexpr uint8_t WRITE_ALL = 0;
-constexpr uint8_t WRITE_Z = 1;
-constexpr uint8_t WRITE_EZN = 2;
+// LLIL reserves flag-write type 0 for instructions that do not update flags.
+constexpr uint8_t WRITE_ALL = 1;
+constexpr uint8_t WRITE_Z = 2;
+constexpr uint8_t WRITE_EZN = 3;
 }  // namespace C166::Flags
 
 #endif  // SRC_FLAGS_H_

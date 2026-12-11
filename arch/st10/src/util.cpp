@@ -2,19 +2,19 @@
 // ALL RIGHTS RESERVED
 
 #include "util.h"
+#include <lowlevelilinstruction.h>
 
 #include <cinttypes>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <mutex>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 #include "conditions.h"
 #include "instructions.h"
+#include "intrinsics.h"
 #include "registers.h"
 
 namespace BN = BinaryNinja;
@@ -200,186 +200,20 @@ constexpr SfrRegister kSfrRegisters[] = {
 };
 }  // namespace
 
-// Maintain a "global" (map/hashtable) of {address: state} pairings.
-// State will be an object that can be extended to include any relevant
-// per-instruction (at a given address)
-//     data that can have an effect on the instruction operation (lifting) or
-//     disassembly (text).
-std::unordered_map<uint64_t, InstructionState> StateMap;
-std::mutex StateMapMutex;
-
-// Default Constructor
-InstructionState::InstructionState() {
-  ext_state = ExtNone;
-  pag10 = 0x0;
-  seg8 = 0x0;
-  num_insns = 0;
-}
-
-void Instruction::SetExtpPag10(uint64_t addr, uint16_t pag10,
-                               uint8_t num_insns) {
-  // BN::LogInfo("util.cpp: SetExtpPagSeg: addr=0x%" PRIx64 ", pag10=0x%hx", addr,
-  // pag10);
-  std::lock_guard<std::mutex> guard(StateMapMutex);
-
-  auto it = StateMap.find(addr);
-  if (it != StateMap.end()) {
-    StateMap[addr].ext_state |= ExtPage;
-    StateMap[addr].pag10 = pag10;
-    StateMap[addr].num_insns = num_insns;
-  } else {
-    // Insert new element
-    InstructionState new_insn_state;
-    new_insn_state.ext_state = ExtPage;
-    new_insn_state.pag10 = pag10;
-    new_insn_state.num_insns = num_insns;
-    StateMap[addr] = new_insn_state;
-  }
-}
-
-void Instruction::SetExtsSeg8(uint64_t addr, uint16_t seg8, uint8_t num_insns) {
-  // BN::LogInfo("util.cpp: SetExtsSeg8: addr=0x%" PRIx64 ", seg8=0x%hx", addr, seg8);
-  std::lock_guard<std::mutex> guard(StateMapMutex);
-
-  auto it = StateMap.find(addr);
-  if (it != StateMap.end()) {
-    StateMap[addr].ext_state |= ExtSegment;
-    StateMap[addr].seg8 = seg8;
-    StateMap[addr].num_insns = num_insns;
-  } else {
-    // Insert new element
-    InstructionState new_insn_state;
-    new_insn_state.ext_state = ExtSegment;
-    new_insn_state.seg8 = seg8;
-    new_insn_state.num_insns = num_insns;
-    StateMap[addr] = new_insn_state;
-  }
-}
-
-void Instruction::SetExtr(uint64_t addr, uint8_t num_insns) {
-  // BN::LogInfo("util.cpp: SetExtr: addr=0x%" PRIx64, addr);
-  std::lock_guard<std::mutex> guard(StateMapMutex);
-
-  if (const auto it = StateMap.find(addr); it != StateMap.end()) {
-    StateMap[addr].ext_state |= ExtRegister;
-    StateMap[addr].num_insns = num_insns;
-  } else {
-    // Insert new element
-    InstructionState new_insn_state;
-    new_insn_state.ext_state = ExtRegister;
-    new_insn_state.num_insns = num_insns;
-
-    StateMap[addr] = new_insn_state;
-  }
-}
-
 bool Instruction::ShouldUseExtr(const uint64_t addr) {
-  std::lock_guard<std::mutex> guard(StateMapMutex);
-  bool use_extr = false;
-
-  // If there's an entry containing extra state information for this address,
-  // use it.
-  auto it = StateMap.find(addr);
-  if (it != StateMap.end()) {
-    if (StateMap[addr].ext_state & ExtRegister) {
-      use_extr = true;
-    }
-  }
-
-  return use_extr;
+  return (CurrentExtensionState().ext_state & ExtRegister) != 0;
 }
 
 bool Instruction::ShouldUseExts(const uint64_t addr, uint32_t* seg8) {
-  std::lock_guard<std::mutex> guard(StateMapMutex);
-  bool use_exts = false;
-
-  // If there's an entry containing extra state information for this address,
-  // use it.
-  if (const auto it = StateMap.find(addr); it != StateMap.end()) {
-    if (StateMap[addr].ext_state & ExtSegment) {
-      use_exts = true;
-      *seg8 = StateMap[addr].seg8;
-    }
-  }
-
-  return use_exts;
+  auto state = CurrentExtensionState();
+  *seg8 = state.seg8;
+  return (state.ext_state & ExtSegment) != 0;
 }
 
 bool Instruction::ShouldUseExtp(const uint64_t addr, uint32_t* pag10) {
-  std::lock_guard<std::mutex> guard(StateMapMutex);
-  bool use_extp = false;
-
-  // If there's an entry containing extra state information for this address,
-  // use it.
-  if (const auto it = StateMap.find(addr); it != StateMap.end()) {
-    if (StateMap[addr].ext_state & ExtPage) {
-      use_extp = true;
-      *pag10 = StateMap[addr].pag10;
-    }
-  }
-
-  return use_extp;
-}
-
-InstructionState Instruction::GetInstructionState(const uint64_t addr) {
-  std::lock_guard<std::mutex> guard(StateMapMutex);
-
-  if (StateMap.find(addr) == StateMap.end()) {
-    InstructionState empty = {};
-    return empty;
-  } else {
-    return StateMap[addr];
-  }
-}
-
-size_t Instruction::SerializeStateMap(uint8_t* buf, size_t size) {
-  std::lock_guard<std::mutex> guard(StateMapMutex);
-
-  uint64_t elem_count = StateMap.size();
-  uint64_t elem_size = (sizeof(uint64_t) + sizeof(InstructionState));
-
-  if (size < elem_count * elem_size) {
-    return 0;
-  }
-
-  uint8_t* head = buf;
-  for (auto elem : StateMap) {
-    std::memcpy(head, &elem.first, sizeof(elem.first));
-    head += sizeof(elem.first);
-    std::memcpy(head, &elem.second, sizeof(elem.second));
-    head += sizeof(elem.second);
-  }
-
-  return head - buf;
-}
-
-bool Instruction::DeserializeStateMap(const uint8_t* buf, size_t size) {
-  std::lock_guard<std::mutex> guard(StateMapMutex);
-
-  if (size % (sizeof(uint64_t) + sizeof(InstructionState)) != 0) {
-    return false;
-  }
-
-  StateMap.clear();
-
-  for (const uint8_t* head = buf; head < buf + size;
-       head += sizeof(uint64_t) + sizeof(InstructionState)) {
-    uint64_t addr;
-    memcpy(&addr, head, sizeof(addr));
-
-    InstructionState state;
-    memcpy(&state, head + sizeof(addr), sizeof(state));
-
-    StateMap[addr] = state;
-  }
-
-  return true;
-}
-
-size_t Instruction::SizeOfStateMap() {
-  uint64_t elem_count = StateMap.size();
-  uint64_t elem_size = (sizeof(uint64_t) + sizeof(InstructionState));
-  return elem_count * elem_size;
+  auto state = CurrentExtensionState();
+  *pag10 = state.pag10;
+  return (state.ext_state & ExtPage) != 0;
 }
 
 /*
@@ -390,7 +224,7 @@ size_t Instruction::SizeOfStateMap() {
 BN::ExprId Instruction::GetIndAddrExpr_Exts_Rw(BN::LowLevelILFunction& il,
                                                uint32_t seg8, uint32_t Rw) {
   const BN::ExprId IndAddrSeg8 =
-      il.ShiftLeft(3, il.Const(3, seg8), il.Const(2, 16));
+      il.ShiftLeft(3, il.ZeroExtend(3, ExtensionValue(il, seg8)), il.Const(2, 16));
   const BN::ExprId IndAddr = il.Or(3, IndAddrSeg8, il.Register(2, Rw));
   return IndAddr;
 }
@@ -398,7 +232,7 @@ BN::ExprId Instruction::GetIndAddrExpr_Exts_Rw(BN::LowLevelILFunction& il,
 BN::ExprId Instruction::GetIndAddrExpr_Exts_Rw_data16(
     BN::LowLevelILFunction& il, uint32_t seg8, uint32_t Rw, uint16_t data16) {
   const BN::ExprId IndAddrSeg8 =
-      il.ShiftLeft(3, il.Const(3, seg8), il.Const(2, 16));
+      il.ShiftLeft(3, il.ZeroExtend(3, ExtensionValue(il, seg8)), il.Const(2, 16));
   const BN::ExprId IndAddrOff =
       il.And(2, il.Add(2, il.Register(2, Rw), il.Const(2, data16)),
              il.Const(2, 0xFFFF));
@@ -414,7 +248,7 @@ BN::ExprId Instruction::GetIndAddrExpr_Exts_Rw_data16(
 BN::ExprId Instruction::GetIndAddrExpr_Extp_Rw(BN::LowLevelILFunction& il,
                                                uint32_t pag10, uint32_t Rw) {
   const BN::ExprId IndAddrPag10 =
-      il.ShiftLeft(3, il.Const(3, pag10), il.Const(2, 14));
+      il.ShiftLeft(3, il.ZeroExtend(3, ExtensionValue(il, pag10)), il.Const(2, 14));
   const BN::ExprId IndAddr = il.Or(
       3, IndAddrPag10, il.And(2, il.Register(2, Rw), il.Const(2, 0x3FFF)));
   return IndAddr;
@@ -424,10 +258,10 @@ BN::ExprId Instruction::GetIndAddrExpr_Extp_Rw(BN::LowLevelILFunction& il,
 BN::ExprId Instruction::GetIndAddrExpr_Extp_Rw_data16(
     BN::LowLevelILFunction& il, uint32_t pag10, uint32_t Rw, uint16_t data16) {
   const BN::ExprId IndAddrPag10 =
-      il.ShiftLeft(3, il.Const(3, pag10), il.Const(2, 14));
+      il.ShiftLeft(3, il.ZeroExtend(3, ExtensionValue(il, pag10)), il.Const(2, 14));
   const BN::ExprId IndAddrOff =
       il.And(2, il.Add(2, il.Register(2, Rw), il.Const(2, data16)),
-             il.Const(2, 0xFFFF));
+             il.Const(2, 0x3FFF));
   const BN::ExprId IndAddr = il.Or(3, IndAddrPag10, IndAddrOff);
   return IndAddr;
 }
@@ -441,62 +275,13 @@ static uint32_t GetNextTempRegister(BN::LowLevelILFunction& il,
   return LLIL_TEMP(il.GetTemporaryRegisterCount() + offset);
 }
 
-static void SelectDppRegister(BN::LowLevelILFunction& il, BN::ExprId dppIndex,
-                              uint32_t selectedDppReg) {
-  BN::LowLevelILLabel useDpp0, checkDpp1, useDpp1, checkDpp2, useDpp2, useDpp3,
-      done;
-
-  il.AddInstruction(
-      il.If(il.CompareEqual(2, dppIndex, il.Const(2, 0)), useDpp0, checkDpp1));
-
-  il.MarkLabel(useDpp0);
-  il.AddInstruction(
-      il.SetRegister(2, selectedDppReg, il.Register(2, Registers::DPP0)));
-  il.AddInstruction(il.Goto(done));
-
-  il.MarkLabel(checkDpp1);
-  il.AddInstruction(
-      il.If(il.CompareEqual(2, dppIndex, il.Const(2, 1)), useDpp1, checkDpp2));
-
-  il.MarkLabel(useDpp1);
-  il.AddInstruction(
-      il.SetRegister(2, selectedDppReg, il.Register(2, Registers::DPP1)));
-  il.AddInstruction(il.Goto(done));
-
-  il.MarkLabel(checkDpp2);
-  il.AddInstruction(
-      il.If(il.CompareEqual(2, dppIndex, il.Const(2, 2)), useDpp2, useDpp3));
-
-  il.MarkLabel(useDpp2);
-  il.AddInstruction(
-      il.SetRegister(2, selectedDppReg, il.Register(2, Registers::DPP2)));
-  il.AddInstruction(il.Goto(done));
-
-  il.MarkLabel(useDpp3);
-  il.AddInstruction(
-      il.SetRegister(2, selectedDppReg, il.Register(2, Registers::DPP3)));
-
-  il.MarkLabel(done);
-}
-
 static BN::ExprId BuildDppAddress(BN::LowLevelILFunction& il,
-                                  BN::ExprId ind) {
-  const uint32_t dppIndexReg = GetNextTempRegister(il);
-  const uint32_t selectedDppReg = GetNextTempRegister(il, 1);
-  const uint32_t addrReg = GetNextTempRegister(il, 2);
-
-  il.AddInstruction(il.SetRegister(
-      2, dppIndexReg, il.LogicalShiftRight(2, ind, il.Const(2, 14))));
-
-  const BN::ExprId DppIndex = il.Register(2, dppIndexReg);
-  SelectDppRegister(il, DppIndex, selectedDppReg);
-
-  const BN::ExprId IndAddrUpper =
-      il.ShiftLeft(3, il.Register(2, selectedDppReg), il.Const(2, 14));
-  const BN::ExprId IndAddrLower = il.And(2, ind, il.Const(2, 0x3FFF));
-
-  il.AddInstruction(
-      il.SetRegister(3, addrReg, il.Or(3, IndAddrUpper, IndAddrLower)));
+                                   BN::ExprId ind) {
+  const uint32_t addrReg = GetNextTempRegister(il);
+  il.AddInstruction(il.Intrinsic(
+      {BN::RegisterOrFlag::Register(addrReg)}, Intrinsics::TRANSLATE_POINTER,
+      {ind, il.Register(2, Registers::DPP0), il.Register(2, Registers::DPP1),
+       il.Register(2, Registers::DPP2), il.Register(2, Registers::DPP3)}));
   return il.Register(3, addrReg);
 }
 
@@ -657,25 +442,14 @@ uint8_t Instruction::GetIndirectIndex(const uint8_t* data, size_t len) {
 }
 
 uint32_t Instruction::GetMem(const uint64_t addr, const uint8_t* data,
-                             const size_t len) {
-  std::lock_guard<std::mutex> guard(StateMapMutex);
-
+                              const size_t len) {
   const auto wdata = (const uint16_t*)data;
   uint32_t mem = (*(wdata + 1) & (0xFFFFu));
-  uint32_t offset;
-
-  // If there's an entry containing extra state information for this address,
-  // use it.
-  auto it = StateMap.find(addr);
-  if (it != StateMap.end()) {
-    if (StateMap[addr].ext_state & ExtPage) {  // EXTP Overrides DPP
-      offset = mem & 0x3FFF;
-      return (StateMap[addr].pag10 << 14) | offset;
-    } else if (StateMap[addr].ext_state & ExtSegment) {  // EXTS Overrides DPP
-      return (StateMap[addr].seg8 << 16) | mem;
-    }
-  }
-
+  auto state = CurrentExtensionState();
+  if ((state.ext_state & ExtPage) && state.pag10 != DynamicExtensionValue)
+    return (state.pag10 << 14) | (mem & 0x3fff);
+  if ((state.ext_state & ExtSegment) && state.seg8 != DynamicExtensionValue)
+    return (state.seg8 << 16) | mem;
   return mem;
 }
 
@@ -736,9 +510,52 @@ bool Instruction::JumpIndirect(BN::Architecture* arch,
 BN::ExprId Instruction::ReadRegisterOrMemory(BN::LowLevelILFunction& il,
                                              const uint32_t operand,
                                              const size_t width) {
-  if (Instruction::IsRegister(operand, width))
+  if (Instruction::IsILRegister(operand, width))
     return il.Register(width, operand);
   return il.Load(width, il.ConstPointer(3, operand));
+}
+
+static BN::ExprId DirectMemoryAddress(BN::LowLevelILFunction& il,
+                                       uint64_t addr, uint32_t mem) {
+  uint32_t overrideValue;
+  if (Instruction::ShouldUseExtp(addr, &overrideValue) && overrideValue == DynamicExtensionValue)
+    return il.Or(3, il.ShiftLeft(3, il.ZeroExtend(3, ExtensionValue(il, overrideValue)), il.Const(1, 14)),
+                 il.Const(3, mem & 0x3fff));
+  if (Instruction::ShouldUseExts(addr, &overrideValue) && overrideValue == DynamicExtensionValue)
+    return il.Or(3, il.ShiftLeft(3, il.ZeroExtend(3, ExtensionValue(il, overrideValue)), il.Const(1, 16)),
+                 il.Const(3, mem));
+  // GetMem has already applied EXT overrides. Keep fixed internal/SFR operands
+  // on their existing path, rather than translating an absolute address twice.
+  if (Instruction::ShouldUseExtp(addr, &overrideValue) ||
+      Instruction::ShouldUseExts(addr, &overrideValue) ||
+      (mem >= 0xf000 && Instruction::IsRegister(Instruction::TranslateMem(mem), 2)))
+    return il.ConstPointer(3, mem);
+  return BuildDppAddress(il, il.Const(2, mem));
+}
+
+BN::ExprId Instruction::ReadMemoryOperand(BN::LowLevelILFunction& il,
+                                          uint64_t addr, uint32_t mem,
+                                          size_t width) {
+  const auto reg = TranslateMem(mem);
+  uint32_t overrideValue;
+  bool dynamic = (ShouldUseExtp(addr, &overrideValue) || ShouldUseExts(addr, &overrideValue)) &&
+                 overrideValue == DynamicExtensionValue;
+  if (!dynamic && mem >= 0xf000 && IsILRegister(reg, width))
+    return il.Register(width, reg);
+  return il.Load(width, DirectMemoryAddress(il, addr, mem));
+}
+
+BN::ExprId Instruction::WriteMemoryOperand(BN::LowLevelILFunction& il,
+                                           uint64_t addr, uint32_t mem,
+                                           size_t width, BN::ExprId value,
+                                           uint32_t flags) {
+  const auto reg = TranslateMem(mem);
+  uint32_t overrideValue;
+  bool dynamic = (ShouldUseExtp(addr, &overrideValue) || ShouldUseExts(addr, &overrideValue)) &&
+                 overrideValue == DynamicExtensionValue;
+  if (!dynamic && mem >= 0xf000 && IsILRegister(reg, width))
+    return il.SetRegister(width, reg, value, flags);
+  return il.Store(width, DirectMemoryAddress(il, addr, mem), value, flags);
 }
 
 BN::ExprId Instruction::WriteRegisterOrMemory(BN::LowLevelILFunction& il,
@@ -746,7 +563,7 @@ BN::ExprId Instruction::WriteRegisterOrMemory(BN::LowLevelILFunction& il,
                                               const size_t width,
                                               BN::ExprId value,
                                               const uint32_t flags) {
-  if (Instruction::IsRegister(operand, width))
+  if (Instruction::IsILRegister(operand, width))
     return il.SetRegister(width, operand, value, flags);
   return il.Store(width, il.ConstPointer(3, operand), value, flags);
 }
@@ -770,22 +587,22 @@ bool Instruction::LiftOpMemReg(
     const std::function<
         BN::ExprId(size_t size, BN::ExprId a, BN::ExprId b, uint32_t flags,
                    const BN::ILSourceLocation& loc)>& operation) {
-  uint32_t mem = Instruction::TranslateMem(Instruction::GetMem(addr, data, 4));
+  uint32_t mem = Instruction::GetMem(addr, data, 4);
   uint32_t reg =
       Instruction::TranslateReg(addr, Instruction::GetRegShortAddr(data, 4));
 
   BN::ExprId op2;
-  if (Instruction::IsRegister(reg, width)) {
+  if (Instruction::IsILRegister(reg, width)) {
     if (width == 1 && reg <= Registers::R15) reg += 16;
     op2 = il.Register(width, reg);
   } else {
     op2 = Instruction::ElideReg(il, reg, width);
   }
 
-  const BN::ExprId op1 = Instruction::ReadRegisterOrMemory(il, mem, width);
+  const BN::ExprId op1 = Instruction::ReadMemoryOperand(il, addr, mem, width);
   if (store)
-    il.AddInstruction(Instruction::WriteRegisterOrMemory(
-        il, mem, width,
+    il.AddInstruction(Instruction::WriteMemoryOperand(
+        il, addr, mem, width,
         operation(width, op1, op2, flags, BN::ILSourceLocation()), flags));
   else
     il.AddInstruction(
@@ -817,7 +634,7 @@ bool Instruction::LiftOpRegData(
       return false;
   }
 
-  if (Instruction::IsRegister(reg, width)) {
+  if (Instruction::IsILRegister(reg, width)) {
     if (width == 1 && reg <= Registers::R15) reg += 16;
     if (store)
       il.AddInstruction(il.SetRegister(
@@ -851,11 +668,11 @@ bool Instruction::LiftOpRegMem(
                    const BN::ILSourceLocation& loc)>& operation) {
   uint32_t reg =
       Instruction::TranslateReg(addr, Instruction::GetRegShortAddr(data, 4));
-  uint32_t mem = Instruction::TranslateMem(Instruction::GetMem(addr, data, 4));
+  uint32_t mem = Instruction::GetMem(addr, data, 4);
 
   const BN::ExprId memValue =
-      Instruction::ReadRegisterOrMemory(il, mem, width);
-  if (Instruction::IsRegister(reg, width)) {
+      Instruction::ReadMemoryOperand(il, addr, mem, width);
+  if (Instruction::IsILRegister(reg, width)) {
     if (width == 1 && reg <= Registers::R15) reg += 16;
     if (store)
       il.AddInstruction(
@@ -925,7 +742,7 @@ bool Instruction::LiftOpRnRwiData3(
   switch (scode) {
     case 0b11:  // Rw_n, [Rw_i+]
       post = il.SetRegister(2, rwi,
-                            il.Add(2, il.Register(2, rwi), il.Const(2, 2)));
+                            il.Add(2, il.Register(2, rwi), il.Const(2, width)));
     case 0b10:  // Rw_n, [Rw_i]
     {
       BN::ExprId SrcIndAddr;
@@ -1157,6 +974,32 @@ bool Instruction::IsRegister(const uint32_t reg, const size_t width) {
   return false;
 }
 
+bool Instruction::IsILRegister(const uint32_t reg, const size_t width) {
+  if (!IsRegister(reg, width)) return false;
+  if (reg <= Registers::DPP3) return true;
+  // Keep the CPU's datapath/control state on its existing register path.
+  // Peripheral SFRs instead use loads/stores so reads and writes are observable,
+  // alias their memory operands, and are not inferred as arguments or returns.
+  switch (reg) {
+    case 0xFE0A:  // EMUCON
+    case 0xFE0C:  // MDH
+    case 0xFE0E:  // MDL
+    case 0xFE12:  // SP
+    case 0xFE14:  // STKOV
+    case 0xFE16:  // STKUN
+    case 0xFF08:  // IDX0
+    case 0xFF0A:  // IDX1
+    case 0xFF0C:  // SPSEG
+    case 0xFF0E:  // MDC
+    case 0xFF12:  // VECSEG
+    case 0xFF1C:  // ZEROS
+    case 0xFF1E:  // ONES
+      return true;
+    default:
+      return false;
+  }
+}
+
 std::vector<uint32_t> Instruction::GetSfrRegisters() {
   std::vector<uint32_t> result;
   for (const auto& sfr : kSfrRegisters) {
@@ -1284,7 +1127,7 @@ BN::ExprId Instruction::ElideReg(BN::LowLevelILFunction& il, const uint32_t reg,
                                  const int width) {
   if (uint16_t constant = 0; GetConstantRegister(reg, constant)) {
     return il.Const(width, constant);
-  } else if (IsRegister(reg, width)) {
+  } else if (IsILRegister(reg, width)) {
     return il.Register(width, reg);
   } else {
     return il.Load(width, il.ConstPointer(3, reg));
@@ -1330,6 +1173,10 @@ const char* Extprs::GetInstruction(const uint8_t* data, uint64_t addr,
       return "exts";
     case 0b01:
       return "extp";
+    case 0b10:
+      return "extsr";
+    case 0b11:
+      return "extpr";
     default:
       BN::LogDebug("0x%" PRIx64 ": Encountered unimplemented extended instruction",
                    addr);

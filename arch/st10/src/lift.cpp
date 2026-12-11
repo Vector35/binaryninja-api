@@ -49,28 +49,6 @@ namespace BN = BinaryNinja;
 
 namespace C166 {
 
-static void UpdateExtSequence(const uint64_t addr, const size_t len) {
-  uint32_t pag10, seg8;
-  if (Instruction::ShouldUseExts(addr, &seg8)) {
-    InstructionState curState = Instruction::GetInstructionState(addr);
-    if (curState.num_insns > 0) {
-      Instruction::SetExtsSeg8(addr + len, curState.seg8,
-                               curState.num_insns - 1);
-    }
-  } else if (Instruction::ShouldUseExtp(addr, &pag10)) {
-    InstructionState curState = Instruction::GetInstructionState(addr);
-    if (curState.num_insns > 0) {
-      Instruction::SetExtpPag10(addr + len, curState.pag10,
-                                curState.num_insns - 1);
-    }
-  } else if (Instruction::ShouldUseExtr(addr)) {
-    InstructionState curState = Instruction::GetInstructionState(addr);
-    if (curState.num_insns > 0) {
-      Instruction::SetExtr(addr + len, curState.num_insns - 1);
-    }
-  }
-}
-
 bool Add::Lift(const uint8_t op, const uint8_t *data, const uint64_t addr,
                size_t &len, BN::LowLevelILFunction &il) {
   switch (op) {
@@ -262,7 +240,6 @@ bool Ashr::LiftxAC(const uint8_t *data, const uint64_t addr, size_t &len,
       flags));
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -277,7 +254,6 @@ bool Ashr::LiftxBC(const uint8_t *data, const uint64_t addr, size_t &len,
       flags));
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -324,7 +300,6 @@ bool Band::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
   il.AddInstruction(instr);
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -346,7 +321,6 @@ bool Bclr::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
   }
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -395,7 +369,6 @@ bool Bcmp::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
   il.AddInstruction(il.SetFlag(Flags::FLAG_NEGATIVE, il.Xor(2, qq, zz)));
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -412,7 +385,6 @@ bool Bfldh::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
   }
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -429,7 +401,6 @@ bool Bfldl::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
   }
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -472,7 +443,6 @@ bool Bmov::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
   il.AddInstruction(instr);
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -515,7 +485,6 @@ bool Bmovn::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
   il.AddInstruction(instr);
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -562,7 +531,6 @@ bool Bor::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
   il.AddInstruction(instr);
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -609,7 +577,6 @@ bool Bxor::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
   il.AddInstruction(instr);
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -630,7 +597,6 @@ bool Bset::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
   }
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -658,7 +624,6 @@ bool Calla::Lift(BN::Architecture *arch, const uint8_t *data,
   }
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -675,7 +640,6 @@ bool Calli::Lift(BN::Architecture *arch, const uint8_t *data,
   }
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -685,7 +649,6 @@ bool Callr::Lift(BN::Architecture *arch, const uint8_t *data,
   il.AddInstruction(il.Call(il.ConstPointer(3, GetTarget(data, addr, length))));
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -695,7 +658,6 @@ bool Calls::Lift(BN::Architecture *arch, const uint8_t *data,
   il.AddInstruction(il.Call(il.ConstPointer(3, GetTarget(data, length))));
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -705,22 +667,18 @@ bool Cmp::Lift(const uint8_t op, const uint8_t *data, const uint64_t addr,
   switch (op) {
     case Opcodes::CMP_RWN_RWM:
       len = 2;
-      UpdateExtSequence(addr, len);
       return Instruction::LiftOpRnRm(data, len, 2, flags, false, il,
                                      IL_OP(BN::LowLevelILFunction::Sub));
     case Opcodes::CMP_RWN_RWI_DATA3:
       len = 2;
-      UpdateExtSequence(addr, len);
       return Instruction::LiftOpRnRwiData3(addr, data, len, 2, flags, false, il,
                                            IL_OP(BN::LowLevelILFunction::Sub));
     case Opcodes::CMP_REG_DATA16:
       len = 4;
-      UpdateExtSequence(addr, len);
       return Instruction::LiftOpRegData(addr, data, len, 2, flags, false, il,
                                         IL_OP(BN::LowLevelILFunction::Sub));
     case Opcodes::CMP_REG_MEM:
       len = 4;
-      UpdateExtSequence(addr, len);
       return Instruction::LiftOpRegMem(addr, data, len, 2, flags, false, il,
                                        IL_OP(BN::LowLevelILFunction::Sub));
     default:
@@ -735,22 +693,18 @@ bool Cmpb::Lift(const uint8_t op, const uint8_t *data, const uint64_t addr,
   switch (op) {
     case Opcodes::CMPB_RBN_RBM:
       len = 2;
-      UpdateExtSequence(addr, len);
       return Instruction::LiftOpRnRm(data, len, 1, flags, false, il,
                                      IL_OP(BN::LowLevelILFunction::Sub));
     case Opcodes::CMPB_RBN_RWI_DATA3:
       len = 2;
-      UpdateExtSequence(addr, len);
       return Instruction::LiftOpRnRwiData3(addr, data, len, 1, flags, false, il,
                                            IL_OP(BN::LowLevelILFunction::Sub));
     case Opcodes::CMPB_REG_DATA8:
       len = 4;
-      UpdateExtSequence(addr, len);
       return Instruction::LiftOpRegData(addr, data, len, 1, flags, false, il,
                                         IL_OP(BN::LowLevelILFunction::Sub));
     case Opcodes::CMPB_REG_MEM:
       len = 4;
-      UpdateExtSequence(addr, len);
       return Instruction::LiftOpRegMem(addr, data, len, 1, flags, false, il,
                                        IL_OP(BN::LowLevelILFunction::Sub));
     default:
@@ -770,24 +724,21 @@ bool Cmpd1::LiftxA0(const uint8_t *data, const uint64_t addr, size_t &len,
       il.SetRegister(2, rwn, il.Sub(2, il.Register(2, rwn), il.Const(2, 1))));
 
   len = 2;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
 
 bool Cmpd1::LiftxA2(const uint8_t *data, const uint64_t addr, size_t &len,
                     BN::LowLevelILFunction &il) {
-  const auto mem =
-      Instruction::TranslateMem(Instruction::GetMem(addr, data, 4));
+  const auto mem = Instruction::GetMem(addr, data, 4);
   const auto rwn = Instruction::GetData4Low(data, 2);
 
   il.AddInstruction(il.Sub(2, il.Register(2, rwn),
-                           il.Load(2, il.ConstPointer(3, mem)), flags));
+                           Instruction::ReadMemoryOperand(il, addr, mem, 2), flags));
   il.AddInstruction(
       il.SetRegister(2, rwn, il.Sub(2, il.Register(2, rwn), il.Const(2, 1))));
 
   len = 4;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -802,7 +753,6 @@ bool Cmpd1::LiftxA6(const uint8_t *data, const uint64_t addr, size_t &len,
       il.SetRegister(2, rwn, il.Sub(2, il.Register(2, rwn), il.Const(2, 1))));
 
   len = 4;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -817,24 +767,21 @@ bool Cmpd2::LiftxB0(const uint8_t *data, const uint64_t addr, size_t &len,
       il.SetRegister(2, rwn, il.Sub(2, il.Register(2, rwn), il.Const(2, 2))));
 
   len = 2;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
 
 bool Cmpd2::LiftxB2(const uint8_t *data, const uint64_t addr, size_t &len,
                     BN::LowLevelILFunction &il) {
-  const auto mem =
-      Instruction::TranslateMem(Instruction::GetMem(addr, data, 4));
+  const auto mem = Instruction::GetMem(addr, data, 4);
   const auto rwn = Instruction::GetData4Low(data, 2);
 
   il.AddInstruction(il.Sub(2, il.Register(2, rwn),
-                           il.Load(2, il.ConstPointer(3, mem)), flags));
+                           Instruction::ReadMemoryOperand(il, addr, mem, 2), flags));
   il.AddInstruction(
       il.SetRegister(2, rwn, il.Sub(2, il.Register(2, rwn), il.Const(2, 1))));
 
   len = 4;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -849,7 +796,6 @@ bool Cmpd2::LiftxB6(const uint8_t *data, const uint64_t addr, size_t &len,
       il.SetRegister(2, rwn, il.Sub(2, il.Register(2, rwn), il.Const(2, 2))));
 
   len = 4;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -864,24 +810,21 @@ bool Cmpi1::Liftx80(const uint8_t *data, const uint64_t addr, size_t &len,
       il.SetRegister(2, rwn, il.Add(2, il.Register(2, rwn), il.Const(2, 1))));
 
   len = 2;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
 
 bool Cmpi1::Liftx82(const uint8_t *data, const uint64_t addr, size_t &len,
                     BN::LowLevelILFunction &il) {
-  const auto mem =
-      Instruction::TranslateMem(Instruction::GetMem(addr, data, 4));
+  const auto mem = Instruction::GetMem(addr, data, 4);
   const auto rwn = Instruction::GetData4Low(data, 2);
 
   il.AddInstruction(il.Sub(2, il.Register(2, rwn),
-                           il.Load(2, il.ConstPointer(3, mem)), flags));
+                           Instruction::ReadMemoryOperand(il, addr, mem, 2), flags));
   il.AddInstruction(
       il.SetRegister(2, rwn, il.Add(2, il.Register(2, rwn), il.Const(2, 1))));
 
   len = 4;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -896,7 +839,6 @@ bool Cmpi1::Liftx86(const uint8_t *data, const uint64_t addr, size_t &len,
       il.SetRegister(2, rwn, il.Add(2, il.Register(2, rwn), il.Const(2, 1))));
 
   len = 4;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -911,24 +853,21 @@ bool Cmpi2::Liftx90(const uint8_t *data, const uint64_t addr, size_t &len,
       il.SetRegister(2, rwn, il.Add(2, il.Register(2, rwn), il.Const(2, 2))));
 
   len = 2;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
 
 bool Cmpi2::Liftx92(const uint8_t *data, const uint64_t addr, size_t &len,
                     BN::LowLevelILFunction &il) {
-  const auto mem =
-      Instruction::TranslateMem(Instruction::GetMem(addr, data, 4));
+  const auto mem = Instruction::GetMem(addr, data, 4);
   const auto rwn = Instruction::GetData4Low(data, 2);
 
   il.AddInstruction(il.Sub(2, il.Register(2, rwn),
-                           il.Load(2, il.ConstPointer(3, mem)), flags));
+                           Instruction::ReadMemoryOperand(il, addr, mem, 2), flags));
   il.AddInstruction(
       il.SetRegister(2, rwn, il.Add(2, il.Register(2, rwn), il.Const(2, 1))));
 
   len = 4;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -943,7 +882,6 @@ bool Cmpi2::Liftx96(const uint8_t *data, const uint64_t addr, size_t &len,
       il.SetRegister(2, rwn, il.Add(2, il.Register(2, rwn), il.Const(2, 2))));
 
   len = 4;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -955,7 +893,6 @@ bool Cpl::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
   il.AddInstruction(il.Not(2, il.Register(2, rwn), flags));
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -967,14 +904,12 @@ bool Cplb::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
   il.AddInstruction(il.Not(1, il.Register(1, rbn), flags));
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
 
 bool Diswdt::Lift(const uint8_t *data, uint64_t addr, size_t &len,
                   BN::LowLevelILFunction &il) {
-  UpdateExtSequence(addr, length);
   UNIMPLEMENTED(length);
 }
 
@@ -991,7 +926,6 @@ bool Div::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
   il.AddInstruction(il.Store(2, il.ConstPointer(3, Sfr::MDH), mod));
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1009,7 +943,6 @@ bool Divl::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
   il.AddInstruction(il.Store(2, il.ConstPointer(3, Sfr::MDH), mod));
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1027,7 +960,6 @@ bool Divlu::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
   il.AddInstruction(il.Store(2, il.ConstPointer(3, Sfr::MDH), mod));
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1045,55 +977,32 @@ bool Divu::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
   il.AddInstruction(il.Store(2, il.ConstPointer(3, Sfr::MDH), mod));
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
 
 bool Einit::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
                  BN::LowLevelILFunction &il) {
-  UpdateExtSequence(addr, length);
   UNIMPLEMENTED(length);
 }
 
 bool ExtrAtomic::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
-                      BN::LowLevelILFunction &il) {
-  // EXTR/ATOMIC
-  uint8_t num_insns = ((data[1] & 0b00110000) >> 4) + 1;
-  Instruction::SetExtr(addr + length, num_insns - 1);
-
-  UNIMPLEMENTED(length);
+                       BN::LowLevelILFunction &il) {
+  return LiftExtensionPrefix(data, len, il);
 }
 
 bool Extprs::LiftxD7(const uint8_t *data, const uint64_t addr, size_t &len,
-                     BN::LowLevelILFunction &il) {
-  uint8_t num_insns = ((data[1] & 0b00110000) >> 4) + 1;
-  if ((data[1] & 0b11000000) == 0b00000000) {
-    // EXTS
-    uint16_t seg8 = data[2];
-    Instruction::SetExtsSeg8(addr + 4, seg8, num_insns - 1);
-  } else if ((data[1] & 0b11000000) == 0b01000000) {
-    // EXTP
-    uint16_t pag10 = ((data[3] & 0b11) << 8) | data[2];
-    Instruction::SetExtpPag10(addr + 4, pag10, num_insns - 1);
-  } else if ((data[1] & 0b11000000) == 0b10000000) {
-    // TODO: EXTSR
-  } else {
-    // TODO: EXTPR
-  }
-
-  UNIMPLEMENTED(4);
+                      BN::LowLevelILFunction &il) {
+  return LiftExtensionPrefix(data, len, il);
 }
 
 bool Extprs::LiftxDC(const uint8_t *data, const uint64_t addr, size_t &len,
                      BN::LowLevelILFunction &il) {
-  // TODO: EXTP
-  UNIMPLEMENTED(2);
+  return LiftExtensionPrefix(data, len, il);
 }
 
 bool Idle::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
                 BN::LowLevelILFunction &il) {
-  UpdateExtSequence(addr, length);
   UNIMPLEMENTED(length);
 }
 
@@ -1128,7 +1037,6 @@ bool Jb::Lift(BN::Architecture *arch, const uint8_t *data, const uint64_t addr,
   il.AddInstruction(il.If(condition, *t, *f));
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1170,7 +1078,6 @@ bool Jbc::Lift(BN::Architecture *arch, const uint8_t *data, const uint64_t addr,
   il.AddInstruction(il.If(condition, *t, *f));
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1182,7 +1089,6 @@ bool Jmpa::Lift(BN::Architecture *arch, const uint8_t *data,
 
   if (code == Conditions::CC_UC) {
     len = length;
-    UpdateExtSequence(addr, len);
 
     return Instruction::JumpDirect(arch, il, target);
   } else {
@@ -1200,7 +1106,6 @@ bool Jmpa::Lift(BN::Architecture *arch, const uint8_t *data,
   }
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1212,7 +1117,6 @@ bool Jmpi::Lift(BN::Architecture *arch, const uint8_t *data,
 
   if (code == Conditions::CC_UC) {
     len = length;
-    UpdateExtSequence(addr, len);
 
     return Instruction::JumpIndirect(arch, il, rwn, addr);
   } else {
@@ -1229,7 +1133,6 @@ bool Jmpr::Lift(BN::Architecture *arch, const uint8_t *data,
 
   if (code == Conditions::CC_UC) {
     len = length;
-    UpdateExtSequence(addr, len);
 
     return Instruction::JumpDirect(arch, il, target);
   } else {
@@ -1247,7 +1150,6 @@ bool Jmpr::Lift(BN::Architecture *arch, const uint8_t *data,
   }
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1255,7 +1157,6 @@ bool Jmpr::Lift(BN::Architecture *arch, const uint8_t *data,
 bool Jmps::Lift(BN::Architecture *arch, const uint8_t *data,
                 const uint64_t addr, size_t &len, BN::LowLevelILFunction &il) {
   len = length;
-  UpdateExtSequence(addr, len);
 
   return Instruction::JumpDirect(arch, il, GetTarget(data, length));
 }
@@ -1289,7 +1190,6 @@ bool Jnb::Lift(BN::Architecture *arch, const uint8_t *data, const uint64_t addr,
   il.AddInstruction(il.If(condition, *t, *f));
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1329,7 +1229,6 @@ bool Jnbs::Lift(BN::Architecture *arch, const uint8_t *data,
   il.AddInstruction(il.If(condition, *t, *f));
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1337,14 +1236,21 @@ bool Jnbs::Lift(BN::Architecture *arch, const uint8_t *data,
 bool Mov::Liftx84(const uint8_t *data, const uint64_t addr, size_t &len,
                   BN::LowLevelILFunction &il) {
   const auto rwn = Instruction::GetData4Low(data, 2);
-  const auto mem =
-      Instruction::TranslateMem(Instruction::GetMem(addr, data, 4));
+  const auto mem = Instruction::GetMem(addr, data, 4);
 
-  il.AddInstruction(il.Store(2, il.Register(2, rwn),
-                             il.Load(2, il.ConstPointer(3, mem)), flags));
+  BN::ExprId DstIndAddr;
+  uint32_t seg8, pag10;
+  if (Instruction::ShouldUseExts(addr, &seg8))
+    DstIndAddr = Instruction::GetIndAddrExpr_Exts_Rw(il, seg8, rwn);
+  else if (Instruction::ShouldUseExtp(addr, &pag10))
+    DstIndAddr = Instruction::GetIndAddrExpr_Extp_Rw(il, pag10, rwn);
+  else
+    DstIndAddr = Instruction::GetIndAddrExpr_Rw(il, rwn);
+
+  il.AddInstruction(il.Store(2, DstIndAddr,
+                             Instruction::ReadMemoryOperand(il, addr, mem, 2), flags));
 
   len = 4;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1355,17 +1261,6 @@ bool Mov::Liftx88(const uint8_t *data, const uint64_t addr, size_t &len,
                   BN::LowLevelILFunction &il) {
   const auto rwn = Instruction::GetData4High(data, 2);
   const auto rwm = Instruction::GetData4Low(data, 2);
-
-  BN::ExprId DstIndAddr;
-  uint32_t seg8, pag10;
-
-  if (Instruction::ShouldUseExts(addr, &seg8)) {
-    DstIndAddr = Instruction::GetIndAddrExpr_Exts_Rw(il, seg8, rwm);
-  } else if (Instruction::ShouldUseExtp(addr, &pag10)) {
-    DstIndAddr = Instruction::GetIndAddrExpr_Extp_Rw(il, pag10, rwm);
-  } else {
-    DstIndAddr = Instruction::GetIndAddrExpr_Rw(il, rwm);
-  }
 
   auto arch = il.GetArchitecture();
   uint32_t sp;
@@ -1382,11 +1277,18 @@ bool Mov::Liftx88(const uint8_t *data, const uint64_t addr, size_t &len,
   else {
     il.AddInstruction(
         il.SetRegister(2, rwm, il.Sub(2, il.Register(2, rwm), il.Const(2, 2))));
+    BN::ExprId DstIndAddr;
+    uint32_t seg8, pag10;
+    if (Instruction::ShouldUseExts(addr, &seg8))
+      DstIndAddr = Instruction::GetIndAddrExpr_Exts_Rw(il, seg8, rwm);
+    else if (Instruction::ShouldUseExtp(addr, &pag10))
+      DstIndAddr = Instruction::GetIndAddrExpr_Extp_Rw(il, pag10, rwm);
+    else
+      DstIndAddr = Instruction::GetIndAddrExpr_Rw(il, rwm);
     il.AddInstruction(il.Store(2, DstIndAddr, il.Register(2, rwn), flags));
   }
 
   len = 2;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1394,14 +1296,21 @@ bool Mov::Liftx88(const uint8_t *data, const uint64_t addr, size_t &len,
 bool Mov::Liftx94(const uint8_t *data, const uint64_t addr, size_t &len,
                   BN::LowLevelILFunction &il) {
   const auto rwn = Instruction::GetData4Low(data, 2);
-  const auto mem =
-      Instruction::TranslateMem(Instruction::GetMem(addr, data, 4));
+  const auto mem = Instruction::GetMem(addr, data, 4);
 
-  il.AddInstruction(il.Store(2, il.ConstPointer(3, mem),
-                             il.Load(2, il.Register(2, rwn)), flags));
+  BN::ExprId SrcIndAddr;
+  uint32_t seg8, pag10;
+  if (Instruction::ShouldUseExts(addr, &seg8))
+    SrcIndAddr = Instruction::GetIndAddrExpr_Exts_Rw(il, seg8, rwn);
+  else if (Instruction::ShouldUseExtp(addr, &pag10))
+    SrcIndAddr = Instruction::GetIndAddrExpr_Extp_Rw(il, pag10, rwn);
+  else
+    SrcIndAddr = Instruction::GetIndAddrExpr_Rw(il, rwn);
+
+  il.AddInstruction(Instruction::WriteMemoryOperand(il, addr, mem, 2,
+                             il.Load(2, SrcIndAddr), flags));
 
   len = 4;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1412,17 +1321,6 @@ bool Mov::Liftx98(const uint8_t *data, const uint64_t addr, size_t &len,
                   BN::LowLevelILFunction &il) {
   const auto rwn = Instruction::GetData4High(data, 2);
   const auto rwm = Instruction::GetData4Low(data, 2);
-
-  BN::ExprId SrcIndAddr;
-  uint32_t seg8, pag10;
-
-  if (Instruction::ShouldUseExts(addr, &seg8)) {
-    SrcIndAddr = Instruction::GetIndAddrExpr_Exts_Rw(il, seg8, rwm);
-  } else if (Instruction::ShouldUseExtp(addr, &pag10)) {
-    SrcIndAddr = Instruction::GetIndAddrExpr_Extp_Rw(il, pag10, rwm);
-  } else {
-    SrcIndAddr = Instruction::GetIndAddrExpr_Rw(il, rwm);
-  }
 
   auto arch = il.GetArchitecture();
   uint32_t sp;
@@ -1437,13 +1335,20 @@ bool Mov::Liftx98(const uint8_t *data, const uint64_t addr, size_t &len,
   if (rwm == sp)
     il.AddInstruction(il.SetRegister(2, rwn, il.Pop(2)));
   else {
+    BN::ExprId SrcIndAddr;
+    uint32_t seg8, pag10;
+    if (Instruction::ShouldUseExts(addr, &seg8))
+      SrcIndAddr = Instruction::GetIndAddrExpr_Exts_Rw(il, seg8, rwm);
+    else if (Instruction::ShouldUseExtp(addr, &pag10))
+      SrcIndAddr = Instruction::GetIndAddrExpr_Extp_Rw(il, pag10, rwm);
+    else
+      SrcIndAddr = Instruction::GetIndAddrExpr_Rw(il, rwm);
     il.AddInstruction(il.SetRegister(2, rwn, il.Load(2, SrcIndAddr), flags));
     il.AddInstruction(il.SetRegister(
         2, rwm, il.Add(2, il.Register(2, rwm), il.Const(2, 2))));  // [Rw_m+]
   }
 
   len = 2;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1469,7 +1374,6 @@ bool Mov::LiftxA8(const uint8_t *data, const uint64_t addr, size_t &len,
   il.AddInstruction(il.SetRegister(2, rwn, il.Load(2, SrcIndAddr), flags));
 
   len = 2;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1495,7 +1399,6 @@ bool Mov::LiftxB8(const uint8_t *data, const uint64_t addr, size_t &len,
   il.AddInstruction(il.Store(2, DstIndAddr, il.Register(2, rwn), flags));
 
   len = 2;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1523,7 +1426,6 @@ bool Mov::LiftxC4(const uint8_t *data, const uint64_t addr, size_t &len,
   il.AddInstruction(il.Store(2, DstIndAddr, il.Register(2, rwn), flags));
 
   len = 4;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1552,7 +1454,6 @@ bool Mov::LiftxC8(const uint8_t *data, const uint64_t addr, size_t &len,
   il.AddInstruction(il.Store(2, DstIndAddr, il.Load(2, SrcIndAddr), flags));
 
   len = 2;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1577,10 +1478,9 @@ bool Mov::LiftxD4(const uint8_t *data, const uint64_t addr, size_t &len,
     SrcIndAddr = Instruction::GetIndAddrExpr_Rw_data16(il, rwm, data16);
   }
 
-  il.AddInstruction(il.Store(2, il.Register(2, rwn), SrcIndAddr, flags));
+  il.AddInstruction(il.SetRegister(2, rwn, il.Load(2, SrcIndAddr), flags));
 
   len = 4;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1611,7 +1511,6 @@ bool Mov::LiftxD8(const uint8_t *data, const uint64_t addr, size_t &len,
       il.SetRegister(2, rwn, il.Add(2, il.Register(2, rwn), il.Const(2, 2))));
 
   len = 2;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1624,7 +1523,6 @@ bool Mov::LiftxE0(const uint8_t *data, const uint64_t addr, size_t &len,
   il.AddInstruction(il.SetRegister(2, rwn, il.Const(2, data4), flags));
 
   len = 2;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1635,7 +1533,7 @@ bool Mov::LiftxE6(const uint8_t *data, const uint64_t addr, size_t &len,
       Instruction::TranslateReg(addr, Instruction::GetRegShortAddr(data, len));
   const auto data16 = Instruction::GetData16(data, 4);
 
-  if (Instruction::IsRegister(reg, 2)) {
+  if (Instruction::IsILRegister(reg, 2)) {
     il.AddInstruction(il.SetRegister(2, reg, il.Const(2, data16), flags));
   } else {
     il.AddInstruction(
@@ -1643,7 +1541,6 @@ bool Mov::LiftxE6(const uint8_t *data, const uint64_t addr, size_t &len,
   }
 
   len = 4;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1674,7 +1571,6 @@ bool Mov::LiftxE8(const uint8_t *data, const uint64_t addr, size_t &len,
       il.SetRegister(2, rwm, il.Add(2, il.Register(2, rwm), il.Const(2, 2))));
 
   len = 2;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1687,7 +1583,6 @@ bool Mov::LiftxF0(const uint8_t *data, const uint64_t addr, size_t &len,
   il.AddInstruction(il.SetRegister(2, rwn, il.Register(2, rwm), flags));
 
   len = 2;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1696,38 +1591,36 @@ bool Mov::LiftxF2(const uint8_t *data, const uint64_t addr, size_t &len,
                   BN::LowLevelILFunction &il) {
   const auto reg =
       Instruction::TranslateReg(addr, Instruction::GetRegShortAddr(data, len));
-  const auto mem = Instruction::TranslateMem(Instruction::GetMem(addr, data, len));
+  const auto mem = Instruction::GetMem(addr, data, len);
 
-  if (Instruction::IsRegister(reg, 2)) {
+  if (Instruction::IsILRegister(reg, 2)) {
     il.AddInstruction(il.SetRegister(
-        2, reg, Instruction::ReadRegisterOrMemory(il, mem, 2), flags));
+        2, reg, Instruction::ReadMemoryOperand(il, addr, mem, 2), flags));
   } else {
     il.AddInstruction(Instruction::WriteRegisterOrMemory(
-        il, reg, 2, Instruction::ReadRegisterOrMemory(il, mem, 2), flags));
+        il, reg, 2, Instruction::ReadMemoryOperand(il, addr, mem, 2), flags));
   }
 
   len = 4;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
 
 bool Mov::LiftxF6(const uint8_t *data, const uint64_t addr, size_t &len,
                   BN::LowLevelILFunction &il) {
-  const auto mem = Instruction::TranslateMem(Instruction::GetMem(addr, data, len));
+  const auto mem = Instruction::GetMem(addr, data, len);
   const auto reg =
       Instruction::TranslateReg(addr, Instruction::GetRegShortAddr(data, len));
 
-  if (Instruction::IsRegister(reg, 2)) {
-    il.AddInstruction(Instruction::WriteRegisterOrMemory(
-        il, mem, 2, il.Register(2, reg), flags));
+  if (Instruction::IsILRegister(reg, 2)) {
+    il.AddInstruction(Instruction::WriteMemoryOperand(
+        il, addr, mem, 2, il.Register(2, reg), flags));
   } else {
-    il.AddInstruction(Instruction::WriteRegisterOrMemory(
-        il, mem, 2, Instruction::ElideReg(il, reg, 2), flags));
+    il.AddInstruction(Instruction::WriteMemoryOperand(
+        il, addr, mem, 2, Instruction::ElideReg(il, reg, 2), flags));
   }
 
   len = 4;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1738,17 +1631,6 @@ bool Movb::Liftx89(const uint8_t *data, const uint64_t addr, size_t &len,
                    BN::LowLevelILFunction &il) {
   const uint32_t rbn = Instruction::GetData4High(data, 2) + 16;
   const auto rwm = Instruction::GetData4Low(data, 2);
-
-  BN::ExprId DstIndAddr;
-  uint32_t seg8, pag10;
-
-  if (Instruction::ShouldUseExts(addr, &seg8)) {
-    DstIndAddr = Instruction::GetIndAddrExpr_Exts_Rw(il, seg8, rwm);
-  } else if (Instruction::ShouldUseExtp(addr, &pag10)) {
-    DstIndAddr = Instruction::GetIndAddrExpr_Extp_Rw(il, pag10, rwm);
-  } else {
-    DstIndAddr = Instruction::GetIndAddrExpr_Rw(il, rwm);
-  }
 
   auto arch = il.GetArchitecture();
   uint32_t sp;
@@ -1765,11 +1647,18 @@ bool Movb::Liftx89(const uint8_t *data, const uint64_t addr, size_t &len,
   else {
     il.AddInstruction(
         il.SetRegister(2, rwm, il.Sub(2, il.Register(2, rwm), il.Const(2, 1))));
+    BN::ExprId DstIndAddr;
+    uint32_t seg8, pag10;
+    if (Instruction::ShouldUseExts(addr, &seg8))
+      DstIndAddr = Instruction::GetIndAddrExpr_Exts_Rw(il, seg8, rwm);
+    else if (Instruction::ShouldUseExtp(addr, &pag10))
+      DstIndAddr = Instruction::GetIndAddrExpr_Extp_Rw(il, pag10, rwm);
+    else
+      DstIndAddr = Instruction::GetIndAddrExpr_Rw(il, rwm);
     il.AddInstruction(il.Store(1, DstIndAddr, il.Register(1, rbn), flags));
   }
 
   len = 2;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1780,17 +1669,6 @@ bool Movb::Liftx99(const uint8_t *data, const uint64_t addr, size_t &len,
                    BN::LowLevelILFunction &il) {
   const uint32_t rbn = Instruction::GetData4High(data, 2) + 16;
   const auto rwm = Instruction::GetData4Low(data, 2);
-
-  BN::ExprId SrcIndAddr;
-  uint32_t seg8, pag10;
-
-  if (Instruction::ShouldUseExts(addr, &seg8)) {
-    SrcIndAddr = Instruction::GetIndAddrExpr_Exts_Rw(il, seg8, rwm);
-  } else if (Instruction::ShouldUseExtp(addr, &pag10)) {
-    SrcIndAddr = Instruction::GetIndAddrExpr_Extp_Rw(il, pag10, rwm);
-  } else {
-    SrcIndAddr = Instruction::GetIndAddrExpr_Rw(il, rwm);
-  }
 
   auto arch = il.GetArchitecture();
   uint32_t sp;
@@ -1805,13 +1683,20 @@ bool Movb::Liftx99(const uint8_t *data, const uint64_t addr, size_t &len,
   if (rwm == sp)
     il.AddInstruction(il.SetRegister(1, rbn, il.Pop(2), flags));
   else {
+    BN::ExprId SrcIndAddr;
+    uint32_t seg8, pag10;
+    if (Instruction::ShouldUseExts(addr, &seg8))
+      SrcIndAddr = Instruction::GetIndAddrExpr_Exts_Rw(il, seg8, rwm);
+    else if (Instruction::ShouldUseExtp(addr, &pag10))
+      SrcIndAddr = Instruction::GetIndAddrExpr_Extp_Rw(il, pag10, rwm);
+    else
+      SrcIndAddr = Instruction::GetIndAddrExpr_Rw(il, rwm);
     il.AddInstruction(il.SetRegister(1, rbn, il.Load(1, SrcIndAddr), flags));
     il.AddInstruction(il.SetRegister(
         2, rwm, il.Add(2, il.Register(2, rwm), il.Const(2, 1))));  // [Rw_m+]
   }
 
   len = 2;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1821,8 +1706,7 @@ bool Movb::Liftx99(const uint8_t *data, const uint64_t addr, size_t &len,
 bool Movb::LiftxA4(const uint8_t *data, const uint64_t addr, size_t &len,
                    BN::LowLevelILFunction &il) {
   const auto rwn = Instruction::GetData4Low(data, 2);
-  const auto mem =
-      Instruction::TranslateMem(Instruction::GetMem(addr, data, 4));
+  const auto mem = Instruction::GetMem(addr, data, 4);
 
   BN::ExprId DstIndAddr;
   uint32_t seg8, pag10;
@@ -1836,10 +1720,9 @@ bool Movb::LiftxA4(const uint8_t *data, const uint64_t addr, size_t &len,
   }
 
   il.AddInstruction(
-      il.Store(1, DstIndAddr, il.Load(1, il.ConstPointer(3, mem)), flags));
+      il.Store(1, DstIndAddr, Instruction::ReadMemoryOperand(il, addr, mem, 1), flags));
 
   len = 4;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1849,8 +1732,7 @@ bool Movb::LiftxA4(const uint8_t *data, const uint64_t addr, size_t &len,
 bool Movb::LiftxB4(const uint8_t *data, const uint64_t addr, size_t &len,
                    BN::LowLevelILFunction &il) {
   const auto rwn = Instruction::GetData4Low(data, 2);
-  const auto mem =
-      Instruction::TranslateMem(Instruction::GetMem(addr, data, 4));
+  const auto mem = Instruction::GetMem(addr, data, 4);
 
   BN::ExprId SrcIndAddr;
   uint32_t seg8, pag10;
@@ -1864,10 +1746,9 @@ bool Movb::LiftxB4(const uint8_t *data, const uint64_t addr, size_t &len,
   }
 
   il.AddInstruction(
-      il.Store(1, il.ConstPointer(3, mem), il.Load(1, SrcIndAddr), flags));
+      Instruction::WriteMemoryOperand(il, addr, mem, 1, il.Load(1, SrcIndAddr), flags));
 
   len = 4;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1891,7 +1772,6 @@ bool Movb::LiftxA9(const uint8_t *data, const uint64_t addr, size_t &len,
   il.AddInstruction(il.SetRegister(1, rbn, il.Load(1, SrcIndAddr), flags));
 
   len = 2;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1916,7 +1796,6 @@ bool Movb::LiftxB9(const uint8_t *data, const uint64_t addr, size_t &len,
   il.AddInstruction(il.Store(1, DstIndAddr, il.Register(1, rbn), flags));
 
   len = 2;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1945,7 +1824,6 @@ bool Movb::LiftxC9(const uint8_t *data, const uint64_t addr, size_t &len,
   il.AddInstruction(il.Store(1, DstIndAddr, il.Load(1, SrcIndAddr), flags));
 
   len = 2;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -1976,7 +1854,6 @@ bool Movb::LiftxD9(const uint8_t *data, const uint64_t addr, size_t &len,
       il.SetRegister(2, rwn, il.Add(2, il.Register(2, rwn), il.Const(2, 1))));
 
   len = 2;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -2004,7 +1881,6 @@ bool Movb::LiftxE4(const uint8_t *data, const uint64_t addr, size_t &len,
   il.AddInstruction(il.Store(1, DstIndAddr, il.Register(1, rbn), flags));
 
   len = 4;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -2035,7 +1911,6 @@ bool Movb::LiftxE9(const uint8_t *data, const uint64_t addr, size_t &len,
       il.SetRegister(2, rwm, il.Add(2, il.Register(2, rwm), il.Const(2, 1))));
 
   len = 2;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -2048,7 +1923,6 @@ bool Movb::LiftxE1(const uint8_t *data, const uint64_t addr, size_t &len,
   il.AddInstruction(il.SetRegister(1, rbn, il.Const(1, data4), flags));
 
   len = 2;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -2059,7 +1933,7 @@ bool Movb::LiftxE7(const uint8_t *data, const uint64_t addr, size_t &len,
       Instruction::TranslateReg(addr, Instruction::GetRegShortAddr(data, len));
   const auto data8 = Instruction::GetData8Low(data, 4);
 
-  if (Instruction::IsRegister(reg, 1)) {
+  if (Instruction::IsILRegister(reg, 1)) {
     reg += 16;
     il.AddInstruction(il.SetRegister(1, reg, il.Const(1, data8), flags));
   } else {
@@ -2068,7 +1942,6 @@ bool Movb::LiftxE7(const uint8_t *data, const uint64_t addr, size_t &len,
   }
 
   len = 4;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -2081,7 +1954,6 @@ bool Movb::LiftxF1(const uint8_t *data, const uint64_t addr, size_t &len,
   il.AddInstruction(il.SetRegister(1, rwn, il.Register(1, rwm), flags));
 
   len = 2;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -2092,17 +1964,16 @@ bool Movb::LiftxF3(const uint8_t *data, const uint64_t addr, size_t &len,
       Instruction::TranslateReg(addr, Instruction::GetRegShortAddr(data, len));
   const auto mem = Instruction::GetMem(addr, data, len);
 
-  if (Instruction::IsRegister(reg, 1)) {
+  if (Instruction::IsILRegister(reg, 1)) {
     reg += 16;
     il.AddInstruction(
-        il.SetRegister(1, reg, il.Load(1, il.ConstPointer(3, mem)), flags));
+        il.SetRegister(1, reg, Instruction::ReadMemoryOperand(il, addr, mem, 1), flags));
   } else {
     il.AddInstruction(il.Store(1, il.ConstPointer(3, reg),
-                               il.Load(1, il.ConstPointer(3, mem)), flags));
+                               Instruction::ReadMemoryOperand(il, addr, mem, 1), flags));
   }
 
   len = 4;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -2130,7 +2001,6 @@ bool Movb::LiftxF4(const uint8_t *data, const uint64_t addr, size_t &len,
   il.AddInstruction(il.SetRegister(1, rbn, il.Load(1, SrcIndAddr), flags));
 
   len = 4;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -2141,17 +2011,16 @@ bool Movb::LiftxF7(const uint8_t *data, const uint64_t addr, size_t &len,
   uint32_t reg =
       Instruction::TranslateReg(addr, Instruction::GetRegShortAddr(data, len));
 
-  if (Instruction::IsRegister(reg, 1)) {
+  if (Instruction::IsILRegister(reg, 1)) {
     reg += 16;
     il.AddInstruction(
-        il.Store(1, il.ConstPointer(3, mem), il.Register(1, reg), flags));
+        Instruction::WriteMemoryOperand(il, addr, mem, 1, il.Register(1, reg), flags));
   } else {
-    il.AddInstruction(il.Store(1, il.ConstPointer(3, mem),
+    il.AddInstruction(Instruction::WriteMemoryOperand(il, addr, mem, 1,
                                Instruction::ElideReg(il, reg, 1), flags));
   }
 
   len = 4;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -2165,7 +2034,6 @@ bool Movbs::LiftxD0(const uint8_t *data, const uint64_t addr, size_t &len,
       il.SetRegister(2, rwn, il.SignExtend(2, il.Register(1, rbm)), flags));
 
   len = 2;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -2176,17 +2044,16 @@ bool Movbs::LiftxD2(const uint8_t *data, const uint64_t addr, size_t &len,
       Instruction::TranslateReg(addr, Instruction::GetRegShortAddr(data, len));
   const auto mem = Instruction::GetMem(addr, data, len);
 
-  if (Instruction::IsRegister(reg, 2)) {
+  if (Instruction::IsILRegister(reg, 2)) {
     il.AddInstruction(il.SetRegister(
-        2, reg, il.SignExtend(2, il.Load(1, il.ConstPointer(3, mem))), flags));
+        2, reg, il.SignExtend(2, Instruction::ReadMemoryOperand(il, addr, mem, 1)), flags));
   } else {
     il.AddInstruction(
         il.Store(2, il.ConstPointer(3, reg),
-                 il.SignExtend(2, il.Load(1, il.ConstPointer(3, mem))), flags));
+                 il.SignExtend(2, Instruction::ReadMemoryOperand(il, addr, mem, 1)), flags));
   }
 
   len = 4;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -2197,18 +2064,17 @@ bool Movbs::LiftxD5(const uint8_t *data, const uint64_t addr, size_t &len,
   uint32_t reg =
       Instruction::TranslateReg(addr, Instruction::GetRegShortAddr(data, len));
 
-  if (Instruction::IsRegister(reg, 1)) {
+  if (Instruction::IsILRegister(reg, 1)) {
     reg += 16;
-    il.AddInstruction(il.Store(2, il.ConstPointer(3, mem),
+    il.AddInstruction(Instruction::WriteMemoryOperand(il, addr, mem, 2,
                                il.SignExtend(2, il.Register(1, reg)), flags));
   } else {
     il.AddInstruction(
-        il.Store(2, il.ConstPointer(3, mem),
+        Instruction::WriteMemoryOperand(il, addr, mem, 2,
                  il.SignExtend(2, il.Load(1, il.ConstPointer(3, reg))), flags));
   }
 
   len = 4;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -2222,7 +2088,6 @@ bool Movbz::LiftxC0(const uint8_t *data, const uint64_t addr, size_t &len,
       il.SetRegister(2, rwn, il.ZeroExtend(2, il.Register(1, rbm)), flags));
 
   len = 2;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -2233,17 +2098,16 @@ bool Movbz::LiftxC2(const uint8_t *data, const uint64_t addr, size_t &len,
       Instruction::TranslateReg(addr, Instruction::GetRegShortAddr(data, len));
   const auto mem = Instruction::GetMem(addr, data, len);
 
-  if (Instruction::IsRegister(reg, 2)) {
+  if (Instruction::IsILRegister(reg, 2)) {
     il.AddInstruction(il.SetRegister(
-        2, reg, il.ZeroExtend(2, il.Load(1, il.ConstPointer(3, mem))), flags));
+        2, reg, il.ZeroExtend(2, Instruction::ReadMemoryOperand(il, addr, mem, 1)), flags));
   } else {
     il.AddInstruction(
         il.Store(2, il.ConstPointer(3, reg),
-                 il.ZeroExtend(2, il.Load(1, il.ConstPointer(3, mem))), flags));
+                 il.ZeroExtend(2, Instruction::ReadMemoryOperand(il, addr, mem, 1)), flags));
   }
 
   len = 4;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -2254,18 +2118,17 @@ bool Movbz::LiftxC5(const uint8_t *data, const uint64_t addr, size_t &len,
   uint32_t reg =
       Instruction::TranslateReg(addr, Instruction::GetRegShortAddr(data, len));
 
-  if (Instruction::IsRegister(reg, 1)) {
+  if (Instruction::IsILRegister(reg, 1)) {
     reg += 16;
-    il.AddInstruction(il.Store(2, il.ConstPointer(3, mem),
+    il.AddInstruction(Instruction::WriteMemoryOperand(il, addr, mem, 2,
                                il.ZeroExtend(2, il.Register(1, reg)), flags));
   } else {
     il.AddInstruction(
-        il.Store(2, il.ConstPointer(3, mem),
+        Instruction::WriteMemoryOperand(il, addr, mem, 2,
                  il.ZeroExtend(2, il.Load(1, il.ConstPointer(3, reg))), flags));
   }
 
   len = 4;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -2281,7 +2144,6 @@ bool Mul::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
                                        il.Register(2, rwm), flags)));
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -2297,7 +2159,6 @@ bool Mulu::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
                                          il.Register(2, rwm), flags)));
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -2310,7 +2171,6 @@ bool Neg::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
       il.SetRegister(2, rwn, il.Neg(2, il.Register(2, rwn), flags)));
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -2323,14 +2183,12 @@ bool Negb::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
       il.SetRegister(1, rbn, il.Neg(1, il.Register(1, rbn), flags)));
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
 
 bool Nop::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
                BN::LowLevelILFunction &il) {
-  UpdateExtSequence(addr, length);
   NO_OPERATION(length);
 }
 
@@ -2339,31 +2197,26 @@ bool Or::Lift(const uint8_t op, const uint8_t *data, const uint64_t addr,
   switch (op) {
     case Opcodes::OR_RWN_RWM:
       len = 2;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRnRm(data, len, 2, flags, true, il,
                                      IL_OP(BN::LowLevelILFunction::Or));
     case Opcodes::OR_RWN_RWI_DATA3:
       len = 2;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRnRwiData3(addr, data, len, 2, flags, true, il,
                                            IL_OP(BN::LowLevelILFunction::Or));
     case Opcodes::OR_REG_DATA16:
       len = 4;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRegData(addr, data, len, 2, flags, true, il,
                                         IL_OP(BN::LowLevelILFunction::Or));
     case Opcodes::OR_REG_MEM:
       len = 4;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRegMem(addr, data, len, 2, flags, true, il,
                                        IL_OP(BN::LowLevelILFunction::Or));
     case Opcodes::OR_MEM_REG:
       len = 4;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpMemReg(addr, data, len, 2, flags, true, il,
                                        IL_OP(BN::LowLevelILFunction::Or));
@@ -2379,31 +2232,26 @@ bool Orb::Lift(const uint8_t op, const uint8_t *data, const uint64_t addr,
   switch (op) {
     case Opcodes::ORB_RBN_RBM:
       len = 2;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRnRm(data, len, 1, flags, true, il,
                                      IL_OP(BN::LowLevelILFunction::Or));
     case Opcodes::ORB_RBN_RWI_DATA3:
       len = 2;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRnRwiData3(addr, data, len, 1, flags, true, il,
                                            IL_OP(BN::LowLevelILFunction::Or));
     case Opcodes::ORB_REG_DATA8:
       len = 4;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRegData(addr, data, len, 1, flags, true, il,
                                         IL_OP(BN::LowLevelILFunction::Or));
     case Opcodes::ORB_REG_MEM:
       len = 4;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRegMem(addr, data, len, 1, flags, true, il,
                                        IL_OP(BN::LowLevelILFunction::Or));
     case Opcodes::ORB_MEM_REG:
       len = 4;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpMemReg(addr, data, len, 1, flags, true, il,
                                        IL_OP(BN::LowLevelILFunction::Or));
@@ -2418,14 +2266,13 @@ bool Pop::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
                BN::LowLevelILFunction &il) {
   const auto reg =
       Instruction::TranslateReg(addr, Instruction::GetRegShortAddr(data, len));
-  if (Instruction::IsRegister(reg, 2)) {
+  if (Instruction::IsILRegister(reg, 2)) {
     il.AddInstruction(il.SetRegister(2, reg, il.Pop(2), flags));
   } else {
     il.AddInstruction(il.Store(2, il.ConstPointer(3, reg), il.Pop(2), flags));
   }
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -2434,14 +2281,13 @@ bool Push::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
                 BN::LowLevelILFunction &il) {
   const auto reg =
       Instruction::TranslateReg(addr, Instruction::GetRegShortAddr(data, len));
-  if (Instruction::IsRegister(reg, 2)) {
+  if (Instruction::IsILRegister(reg, 2)) {
     il.AddInstruction(il.Push(2, il.Register(2, reg), flags));
   } else {
     il.AddInstruction(il.Push(2, il.Load(2, il.Const(3, reg)), flags));
   }
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -2458,38 +2304,32 @@ bool Prior::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
   il.AddInstruction(il.SetRegister(2, rwn, il.Unimplemented(), flags));
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
 
 bool Pwrdn::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
                  BN::LowLevelILFunction &il) {
-  UpdateExtSequence(addr, length);
   NO_RETURN(length);
 }
 
 bool Ret::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
                BN::LowLevelILFunction &il) {
-  UpdateExtSequence(addr, length);
   STACK_RETURN(length);
 }
 
 bool Reti::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
                 BN::LowLevelILFunction &il) {
-  UpdateExtSequence(addr, length);
   STACK_RETURN(length);
 }
 
 bool Retp::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
                 BN::LowLevelILFunction &il) {
-  UpdateExtSequence(addr, length);
   STACK_RETURN(length);
 }
 
 bool Rets::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
                 BN::LowLevelILFunction &il) {
-  UpdateExtSequence(addr, length);
   STACK_RETURN(length);
 }
 
@@ -2503,7 +2343,6 @@ bool Rol::Liftx0C(const uint8_t *data, const uint64_t addr, size_t &len,
       flags));
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -2518,7 +2357,6 @@ bool Rol::Liftx1C(const uint8_t *data, const uint64_t addr, size_t &len,
       flags));
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -2533,7 +2371,6 @@ bool Ror::Liftx2C(const uint8_t *data, const uint64_t addr, size_t &len,
       flags));
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -2548,7 +2385,6 @@ bool Ror::Liftx3C(const uint8_t *data, const uint64_t addr, size_t &len,
       flags));
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -2559,7 +2395,7 @@ bool Scxt::LiftxC6(const uint8_t *data, const uint64_t addr, size_t &len,
       Instruction::TranslateReg(addr, Instruction::GetRegShortAddr(data, len));
   const auto data16 = Instruction::GetData16(data, len);
 
-  if (Instruction::IsRegister(reg, 2)) {
+  if (Instruction::IsILRegister(reg, 2)) {
     il.AddInstruction(il.Push(2, il.Register(2, reg)));
     il.AddInstruction(il.SetRegister(2, reg, il.Const(2, data16)));
   } else {
@@ -2569,7 +2405,6 @@ bool Scxt::LiftxC6(const uint8_t *data, const uint64_t addr, size_t &len,
   }
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -2578,21 +2413,19 @@ bool Scxt::LiftxD6(const uint8_t *data, const uint64_t addr, size_t &len,
                    BN::LowLevelILFunction &il) {
   const auto reg =
       Instruction::TranslateReg(addr, Instruction::GetRegShortAddr(data, len));
-  const auto mem =
-      Instruction::TranslateMem(Instruction::GetMem(addr, data, length));
+  const auto mem = Instruction::GetMem(addr, data, length);
 
-  if (Instruction::IsRegister(reg, 2)) {
+  if (Instruction::IsILRegister(reg, 2)) {
     il.AddInstruction(il.Push(2, il.Register(2, reg)));
     il.AddInstruction(
-        il.SetRegister(2, reg, il.Load(2, il.ConstPointer(3, mem))));
+        il.SetRegister(2, reg, Instruction::ReadMemoryOperand(il, addr, mem, 2)));
   } else {
     il.AddInstruction(il.Push(2, il.Load(2, il.Const(3, reg))));
     il.AddInstruction(il.Store(2, il.ConstPointer(3, reg),
-                               il.Load(2, il.ConstPointer(3, mem))));
+                               Instruction::ReadMemoryOperand(il, addr, mem, 2)));
   }
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -2607,7 +2440,6 @@ bool Shl::Liftx4C(const uint8_t *data, const uint64_t addr, size_t &len,
       flags));
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -2621,7 +2453,6 @@ bool Shl::Liftx5C(const uint8_t *data, const uint64_t addr, size_t &len,
       2, rwn, il.ShiftLeft(2, il.Register(2, rwn), il.Const(1, data4)), flags));
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -2636,7 +2467,6 @@ bool Shr::Liftx6C(const uint8_t *data, const uint64_t addr, size_t &len,
       flags));
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
@@ -2651,20 +2481,17 @@ bool Shr::Liftx7C(const uint8_t *data, const uint64_t addr, size_t &len,
       flags));
 
   len = length;
-  UpdateExtSequence(addr, len);
 
   return true;
 }
 
 bool Srst::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
                 BN::LowLevelILFunction &il) {
-  UpdateExtSequence(addr, length);
   NO_RETURN(length);
 }
 
 bool Srvwdt::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
                   BN::LowLevelILFunction &il) {
-  UpdateExtSequence(addr, length);
   UNIMPLEMENTED(length);
 }
 
@@ -2673,31 +2500,26 @@ bool Sub::Lift(const uint8_t op, const uint8_t *data, const uint64_t addr,
   switch (op) {
     case Opcodes::SUB_RWN_RWM:
       len = 2;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRnRm(data, len, 2, flags, true, il,
                                      IL_OP(BN::LowLevelILFunction::Sub));
     case Opcodes::SUB_RWN_RWI_DATA3:
       len = 2;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRnRwiData3(addr, data, len, 2, flags, true, il,
                                            IL_OP(BN::LowLevelILFunction::Sub));
     case Opcodes::SUB_REG_DATA16:
       len = 4;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRegData(addr, data, len, 2, flags, true, il,
                                         IL_OP(BN::LowLevelILFunction::Sub));
     case Opcodes::SUB_REG_MEM:
       len = 4;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRegMem(addr, data, len, 2, flags, true, il,
                                        IL_OP(BN::LowLevelILFunction::Sub));
     case Opcodes::SUB_MEM_REG:
       len = 4;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpMemReg(addr, data, len, 2, flags, true, il,
                                        IL_OP(BN::LowLevelILFunction::Sub));
@@ -2713,31 +2535,26 @@ bool Subb::Lift(const uint8_t op, const uint8_t *data, const uint64_t addr,
   switch (op) {
     case Opcodes::SUBB_RBN_RBM:
       len = 2;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRnRm(data, len, 1, flags, true, il,
                                      IL_OP(BN::LowLevelILFunction::Sub));
     case Opcodes::SUBB_RBN_RWI_DATA3:
       len = 2;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRnRwiData3(addr, data, len, 1, flags, true, il,
                                            IL_OP(BN::LowLevelILFunction::Sub));
     case Opcodes::SUBB_REG_DATA8:
       len = 4;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRegData(addr, data, len, 1, flags, true, il,
                                         IL_OP(BN::LowLevelILFunction::Sub));
     case Opcodes::SUBB_REG_MEM:
       len = 4;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRegMem(addr, data, len, 1, flags, true, il,
                                        IL_OP(BN::LowLevelILFunction::Sub));
     case Opcodes::SUBB_MEM_REG:
       len = 4;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpMemReg(addr, data, len, 1, flags, true, il,
                                        IL_OP(BN::LowLevelILFunction::Sub));
@@ -2754,31 +2571,26 @@ bool Subc::Lift(const uint8_t op, const uint8_t *data, const uint64_t addr,
   switch (op) {
     case Opcodes::SUBC_RWN_RWM:
       len = 2;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRnRm(data, len, 2, flags, true, il,
                                      IL_OP(BN::LowLevelILFunction::Sub));
     case Opcodes::SUBC_RWN_RWI_DATA3:
       len = 2;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRnRwiData3(addr, data, len, 2, flags, true, il,
                                            IL_OP(BN::LowLevelILFunction::Sub));
     case Opcodes::SUBC_REG_DATA16:
       len = 4;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRegData(addr, data, len, 2, flags, true, il,
                                         IL_OP(BN::LowLevelILFunction::Sub));
     case Opcodes::SUBC_REG_MEM:
       len = 4;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRegMem(addr, data, len, 2, flags, true, il,
                                        IL_OP(BN::LowLevelILFunction::Sub));
     case Opcodes::SUBC_MEM_REG:
       len = 4;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpMemReg(addr, data, len, 2, flags, true, il,
                                        IL_OP(BN::LowLevelILFunction::Sub));
@@ -2794,31 +2606,26 @@ bool Subcb::Lift(const uint8_t op, const uint8_t *data, const uint64_t addr,
   switch (op) {
     case Opcodes::SUBCB_RBN_RBM:
       len = 2;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRnRm(data, len, 1, flags, true, il,
                                      IL_OP(BN::LowLevelILFunction::Sub));
     case Opcodes::SUBCB_RBN_RWI_DATA3:
       len = 2;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRnRwiData3(addr, data, len, 1, flags, true, il,
                                            IL_OP(BN::LowLevelILFunction::Sub));
     case Opcodes::SUBCB_REG_DATA8:
       len = 4;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRegData(addr, data, len, 1, flags, true, il,
                                         IL_OP(BN::LowLevelILFunction::Sub));
     case Opcodes::SUBCB_REG_MEM:
       len = 4;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRegMem(addr, data, len, 1, flags, true, il,
                                        IL_OP(BN::LowLevelILFunction::Sub));
     case Opcodes::SUBCB_MEM_REG:
       len = 4;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpMemReg(addr, data, len, 1, flags, true, il,
                                        IL_OP(BN::LowLevelILFunction::Sub));
@@ -2831,7 +2638,6 @@ bool Subcb::Lift(const uint8_t op, const uint8_t *data, const uint64_t addr,
 
 bool Trap::Lift(const uint8_t *data, const uint64_t addr, size_t &len,
                 BN::LowLevelILFunction &il) {
-  UpdateExtSequence(addr, length);
   UNIMPLEMENTED(length);
 }
 
@@ -2840,31 +2646,26 @@ bool Xor::Lift(const uint8_t op, const uint8_t *data, const uint64_t addr,
   switch (op) {
     case Opcodes::XOR_RWN_RWM:
       len = 2;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRnRm(data, len, 2, flags, true, il,
                                      IL_OP(BN::LowLevelILFunction::Xor));
     case Opcodes::XOR_RWN_RWI_DATA3:
       len = 2;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRnRwiData3(addr, data, len, 2, flags, true, il,
                                            IL_OP(BN::LowLevelILFunction::Xor));
     case Opcodes::XOR_REG_DATA16:
       len = 4;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRegData(addr, data, len, 2, flags, true, il,
                                         IL_OP(BN::LowLevelILFunction::Xor));
     case Opcodes::XOR_REG_MEM:
       len = 4;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRegMem(addr, data, len, 2, flags, true, il,
                                        IL_OP(BN::LowLevelILFunction::Xor));
     case Opcodes::XOR_MEM_REG:
       len = 4;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpMemReg(addr, data, len, 2, flags, true, il,
                                        IL_OP(BN::LowLevelILFunction::Xor));
@@ -2880,31 +2681,26 @@ bool Xorb::Lift(const uint8_t op, const uint8_t *data, const uint64_t addr,
   switch (op) {
     case Opcodes::XORB_RBN_RBM:
       len = 2;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRnRm(data, len, 1, flags, true, il,
                                      IL_OP(BN::LowLevelILFunction::Xor));
     case Opcodes::XORB_RBN_RWI_DATA3:
       len = 2;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRnRwiData3(addr, data, len, 1, flags, true, il,
                                            IL_OP(BN::LowLevelILFunction::Xor));
     case Opcodes::XORB_REG_DATA8:
       len = 4;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRegData(addr, data, len, 1, flags, true, il,
                                         IL_OP(BN::LowLevelILFunction::Xor));
     case Opcodes::XORB_REG_MEM:
       len = 4;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpRegMem(addr, data, len, 1, flags, true, il,
                                        IL_OP(BN::LowLevelILFunction::Xor));
     case Opcodes::XORB_MEM_REG:
       len = 4;
-      UpdateExtSequence(addr, len);
 
       return Instruction::LiftOpMemReg(addr, data, len, 1, flags, true, il,
                                        IL_OP(BN::LowLevelILFunction::Xor));

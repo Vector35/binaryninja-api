@@ -10,8 +10,10 @@
 #include <string>
 #include <vector>
 
+#include "device.h"
 #include "flags.h"
 #include "instructions.h"
+#include "intrinsics.h"
 #include "opcodes.h"
 #include "registers.h"
 #include "util.h"
@@ -39,7 +41,31 @@ static void AppendUnique(std::vector<uint32_t>& regs,
 }
 
 C166Architecture::C166Architecture(const std::string& name)
-    : Architecture(name) {}
+    : ArchitectureWithFunctionContext<ExtensionFunctionContext>(name) {}
+
+void C166Architecture::AnalyzeBasicBlocks(BN::Function* function, BN::BasicBlockAnalysisContext& context) {
+  BN::Architecture::DefaultAnalyzeBasicBlocks(function, context);
+  ExtensionFunctionContext analyzed;
+  AnalyzeExtensions(function, analyzed);
+  auto extensions = GetFunctionArchContext(context);
+  if (!analyzed.hasExtensions && !extensions) return;
+  if (!extensions) {
+    extensions = new ExtensionFunctionContext;
+    if (!SetFunctionArchContext(context, extensions)) { delete extensions; return; }
+  }
+  *extensions = std::move(analyzed);
+}
+
+bool C166Architecture::LiftFunction(BN::LowLevelILFunction* function, BN::FunctionLifterContext& context) {
+  return LiftExtensionFunction(function, context, static_cast<ExtensionFunctionContext*>(context.GetFunctionArchContextRaw()));
+}
+
+void C166Architecture::FreeFunctionArchContext(ExtensionFunctionContext* context) { delete context; }
+
+bool C166Architecture::GetInstructionTextWithContext(const uint8_t* data, uint64_t addr, size_t& len,
+    ExtensionFunctionContext* context, std::vector<BN::InstructionTextToken>& result) {
+  return TextWithExtensionContext(addr, context, [&] { return RenderInstruction(data, addr, len, result); });
+}
 
 BNRegisterInfo C166Architecture::RegisterInfo(const uint32_t fullWidthReg,
                                               const size_t offset,
@@ -54,6 +80,50 @@ BNRegisterInfo C166Architecture::RegisterInfo(const uint32_t fullWidthReg,
 }
 
 [[nodiscard]] size_t C166Architecture::GetAddressSize() const { return 3; }
+
+BNIntrinsicClass C166Architecture::GetIntrinsicClass(uint32_t intrinsic) {
+  return intrinsic == Intrinsics::TRANSLATE_POINTER
+             ? PointerTranslationIntrinsicClass : GeneralIntrinsicClass;
+}
+
+std::string C166Architecture::GetIntrinsicName(uint32_t intrinsic) {
+  return intrinsic == Intrinsics::TRANSLATE_POINTER ? "translate_pointer" : "unknown";
+}
+
+std::vector<uint32_t> C166Architecture::GetAllIntrinsics() {
+  return {Intrinsics::TRANSLATE_POINTER};
+}
+
+std::vector<BN::NameAndType> C166Architecture::GetIntrinsicInputs(uint32_t intrinsic) {
+  if (intrinsic != Intrinsics::TRANSLATE_POINTER) return {};
+  auto word = BN::Type::IntegerType(2, false);
+  BN::TypeBuilder pointer(BN::Type::PointerType(2, BN::Type::VoidType()));
+  pointer.SetPointerBase(PlatformLogicalPointerBaseType, 0);
+  return {{"pointer", pointer.Finalize()}, {"dpp0", word}, {"dpp1", word},
+          {"dpp2", word}, {"dpp3", word}};
+}
+
+std::vector<BN::Confidence<BN::Ref<BN::Type>>>
+C166Architecture::GetIntrinsicOutputs(uint32_t intrinsic) {
+  if (intrinsic != Intrinsics::TRANSLATE_POINTER) return {};
+  return {BN::Type::PointerType(3, BN::Type::VoidType())};
+}
+
+static void RegisterPointerTranslator(BN::Architecture* arch) {
+  arch->GetStandalonePlatform()->RegisterPointerTranslator(
+      [](const std::vector<BN::RegisterValue>& inputs) {
+        BN::RegisterValue result;
+        if (inputs.size() != 5 || !inputs[0].IsConstant() ||
+            static_cast<uint64_t>(inputs[0].value) > 0xffff) return result;
+        const uint16_t pointer = static_cast<uint16_t>(inputs[0].value);
+        const auto& page = inputs[1 + (pointer >> 14)];
+        // Only the selected DPP needs to be known.
+        if (!page.IsConstant()) return result;
+        result.state = ConstantPointerValue;
+        result.value = ((page.value & 0x3ff) << 14) | (pointer & 0x3fff);
+        return result;
+      }, GetDppRegisters());
+}
 
 [[nodiscard]] BNEndianness C166Architecture::GetEndianness() const {
   return LittleEndian;
@@ -329,6 +399,13 @@ bool C166Architecture::GetInstructionInfo(const uint8_t* data,
                                           const uint64_t addr,
                                           const size_t maxLen,
                                           BN::InstructionInfo& result) {
+  if (maxLen < 2) return false;
+  if (data[0] == 0xd1 || data[0] == 0xd7 || data[0] == 0xdc) {
+    ExtensionPrefix prefix;
+    if (!DecodeExtensionPrefix(data, maxLen, prefix)) return false;
+    result.length = prefix.length;
+    return true;
+  }
   const auto wdata = (const uint16_t*)data;
   const uint16_t raw = *wdata;
 
@@ -601,8 +678,15 @@ bool C166Architecture::GetInstructionInfo(const uint8_t* data,
 }
 
 bool C166Architecture::GetInstructionLowLevelIL(const uint8_t* data,
-                                                uint64_t addr, size_t& len,
-                                                BN::LowLevelILFunction& il) {
+                                                 uint64_t addr, size_t& len,
+                                                 BN::LowLevelILFunction& il) {
+  BN::InstructionInfo info;
+  if (!GetInstructionInfo(data, addr, len, info) || info.length > len) return false;
+  return LiftWithExtensionContext(data, addr, len, il, [&] { return LiftInstruction(data, addr, len, il); });
+}
+
+bool C166Architecture::LiftInstruction(const uint8_t* data, uint64_t addr, size_t& len,
+    BN::LowLevelILFunction& il) {
   switch (const uint16_t op = (*(const uint16_t*)data) & 0xFFu) {
     /* 2-byte non-branching instructions */
     case Opcodes::ADD_RWN_RWM:
@@ -999,6 +1083,13 @@ bool C166Architecture::GetInstructionLowLevelIL(const uint8_t* data,
 bool C166Architecture::GetInstructionText(
     const uint8_t* data, uint64_t addr, size_t& len,
     std::vector<BN::InstructionTextToken>& result) {
+  return TextWithExtensionContext(addr, nullptr, [&] { return RenderInstruction(data, addr, len, result); });
+}
+
+bool C166Architecture::RenderInstruction(const uint8_t* data, uint64_t addr, size_t& len,
+    std::vector<BN::InstructionTextToken>& result) {
+  BN::InstructionInfo info;
+  if (!GetInstructionInfo(data, addr, len, info) || info.length > len) return false;
   switch (const uint16_t op = (*(const uint16_t*)data) & 0xFFu) {
     /* 2-byte non-branching instructions */
     case Opcodes::ADD_RWN_RWM:
@@ -1522,85 +1613,36 @@ void apply_extp_pag10(BinaryNinja::BinaryView* view, uint64_t start,
                       uint64_t length) {
   int64_t pag10;
 
-  BN::GetIntegerInput(pag10, std::string("Enter EXTP #pag10 value"),
-                      std::string("EXTP: pag10"));
-
-  // Try to apply to all 2-byte addresses in the specified (highlighted range)
-  for (uint64_t a = start; a < (start + length);) {
-    BN::LogInfo("Apply EXTP to address: 0x%" PRIx64, a);
-    Instruction::SetExtpPag10(a, pag10, 0);
-    a += 2;
-  }
-
-  view->Reanalyze();
+  if (!BN::GetIntegerInput(pag10, "Enter EXTP #pag10 value", "EXTP: pag10") || pag10 < 0 || pag10 > 0x3ff) return;
+  ApplyExtensionOverride(view, start, length, ExtPage, pag10);
 }
 
 void apply_exts_seg8(BinaryNinja::BinaryView* view, uint64_t start,
                      uint64_t length) {
   int64_t seg8;
 
-  BN::GetIntegerInput(seg8, std::string("Enter EXTS #seg8 value"),
-                      std::string("EXTS: seg8"));
-
-  // Try to apply to all 2-byte addresses in the specified (highlighted range)
-  for (uint64_t a = start; a < (start + length);) {
-    BN::LogInfo("Apply EXTS to address: 0x%" PRIx64, a);
-    Instruction::SetExtsSeg8(a, seg8, 0);
-    a += 2;
-  }
-
-  view->Reanalyze();
+  if (!BN::GetIntegerInput(seg8, "Enter EXTS #seg8 value", "EXTS: seg8") || seg8 < 0 || seg8 > 0xff) return;
+  ApplyExtensionOverride(view, start, length, ExtSegment, seg8);
 }
 
 void apply_extr(BinaryNinja::BinaryView* view, uint64_t start,
                 uint64_t length) {
-  // Try to apply to all 2-byte addresses in the specified (highlighted range)
-  for (uint64_t a = start; a < (start + length);) {
-    BN::LogInfo("Apply EXTR to address: 0x%" PRIx64, a);
-    Instruction::SetExtr(a, 0);
-    a += 2;
-  }
-
-  view->Reanalyze();
+  ApplyExtensionOverride(view, start, length, ExtRegister);
 }
 
 bool func_is_valid(BinaryNinja::BinaryView* view, uint64_t start,
                    uint64_t length) {
-  return true;
+  return IsC166View(view) && length != 0;
 }
 
-void save_state_map(const BinaryNinja::BinaryView* view) {
-  const size_t buffer_size = Instruction::SizeOfStateMap();
-  auto* buffer = (uint8_t*)malloc(buffer_size);
-  Instruction::SerializeStateMap(buffer, buffer_size);
-
-  BNMetadata* state_metadata = BNCreateMetadataRawData(buffer, buffer_size);
-  free(buffer);
-
-  BNBinaryViewStoreMetadata(view->m_object, "c166_state", state_metadata,
-                            static_cast<BNMetadataStoreFlag>(
-                                MetadataStorePersistent | MetadataStoreMarksAnalysisChanged));
+void save_state_map(BinaryNinja::BinaryView* view) {
+  // Manual overrides are already persistent, target-owned metadata.
+  auto state = view->QueryMetadata("c166.extensionOverrides");
+  if (state) view->StoreMetadata("c166.extensionOverrides", state);
 }
 
 void load_state_map(BinaryNinja::BinaryView* view) {
-  BNMetadata* state_metadata =
-      BNBinaryViewQueryMetadata(view->m_object, "c166_state");
-  if (state_metadata == nullptr) {
-    BN::LogInfo("No metadata found");
-    return;
-  }
-
-  if (!BNMetadataIsRaw(state_metadata)) {
-    BN::LogInfo("Wrong type for C166 state metadata");
-    return;
-  }
-
-  size_t size;
-  const uint8_t* data = BNMetadataGetRaw(state_metadata, &size);
-
-  Instruction::DeserializeStateMap(data, size);
-
-  view->Reanalyze();
+  LoadLegacyExtensionOverrides(view);
 }
 }  // namespace C166
 
@@ -1615,6 +1657,7 @@ BINARYNINJAPLUGIN bool CorePluginInit() {
       new C166::TaskingVXCallingConvention(C166TVX);
   C166TVX->RegisterCallingConvention(cc);
   C166TVX->SetDefaultCallingConvention(cc);
+  C166::RegisterPointerTranslator(C166TVX);
 
   // Tasking C166/ST10 Classic Series
   BN::Architecture* C166TC = new C166::C166TCArchitecture("c166tc");
@@ -1623,6 +1666,7 @@ BINARYNINJAPLUGIN bool CorePluginInit() {
   cc = new C166::TaskingClassicCallingConvention(C166TC);
   C166TC->RegisterCallingConvention(cc);
   C166TC->SetDefaultCallingConvention(cc);
+  C166::RegisterPointerTranslator(C166TC);
 
   // Tasking C166/ST10 V2 Series
   BN::Architecture* C166V2 = new C166::C166V2Architecture("c166v2");
@@ -1631,6 +1675,12 @@ BINARYNINJAPLUGIN bool CorePluginInit() {
   cc = new C166::TaskingV2CallingConvention(C166V2);
   C166V2->RegisterCallingConvention(cc);
   C166V2->SetDefaultCallingConvention(cc);
+  C166::RegisterPointerTranslator(C166V2);
+
+  BN::PluginCommand::Register(
+      "C166 Architecture\\Apply XC16x peripheral definitions",
+      "Name and type the XC16x peripheral map as volatile memory. Preserves user annotations.",
+      &C166::ApplyXC16xPeripheralDefinitions, &C166::IsC166View);
 
   // Register plugin commands to support manual identification of EXT values
   // for instruction lifting
@@ -1651,13 +1701,13 @@ BINARYNINJAPLUGIN bool CorePluginInit() {
 
   BN::PluginCommand::Register(
       "C166 Architecture\\Save C166 StateMap",
-      "Saves manual modifications to instruction addressing modes.",
-      &C166::save_state_map);
+      "Saves this target's manual addressing overrides (also saved automatically).",
+      &C166::save_state_map, &C166::IsC166View);
 
   BN::PluginCommand::Register(
       "C166 Architecture\\Load C166 StateMap",
       "Load manual modifications to instruction addressing modes.",
-      &C166::load_state_map);
+      &C166::load_state_map, &C166::IsC166View);
 
   return true;
 }

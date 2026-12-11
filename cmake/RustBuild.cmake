@@ -659,7 +659,16 @@ function(bn_add_rust_static_umbrella UMBRELLA_TARGET)
         add_library(${UMBRELLA_TARGET} STATIC IMPORTED GLOBAL)
     endif()
     set_target_properties(${UMBRELLA_TARGET} PROPERTIES IMPORTED_LOCATION ${OUTPUT_FILE_PATH})
-    add_dependencies(${UMBRELLA_TARGET} ${UMBRELLA_TARGET}_build)
+
+    if(NOT CMAKE_GENERATOR MATCHES "Ninja")
+        # Makefile and IDE generators only see the command that builds the Rust static library from the
+        # directory that defines it. Targets in other directories need this dependency to link after it.
+        #
+        # Ninja sees that command from every directory, so each link waits for the library without it.
+        # Adding it under Ninja would delay compiling every target that links ${UMBRELLA_TARGET} until
+        # the Rust build finishes.
+        add_dependencies(${UMBRELLA_TARGET} ${UMBRELLA_TARGET}_build)
+    endif()
 
     # GNU ld requires libraries to appear in dependency order, so these must follow the umbrella.
     if(ALL_LINK_DEPS)

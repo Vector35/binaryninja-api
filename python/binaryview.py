@@ -8783,9 +8783,7 @@ class BinaryView:
 		assert result is not None, "core.BNQualifiedNameAndType returned None"
 		try:
 			errors = ctypes.c_char_p()
-			type_list = core.BNQualifiedNameList()
-			type_list.count = 0
-			if not core.BNParseTypeString(self.handle, text, result, errors, type_list, import_dependencies):
+			if not core.BNParseTypeString(self.handle, text, result, errors, import_dependencies):
 				assert errors.value is not None, "core.BNParseTypeString returned 'errors' set to None"
 				error_str = errors.value.decode("utf-8")
 				core.free_string(errors)
@@ -8834,11 +8832,9 @@ class BinaryView:
 				include_dirs_cpp[i] = core.cstr(s)
 
 			errors = ctypes.c_char_p()
-			type_list = core.BNQualifiedNameList()
-			type_list.count = 0
 			if not core.BNParseTypesString(
 					self.handle, text, options_cpp, len(options), include_dirs_cpp,
-					len(include_dirs), parse, errors, type_list, import_dependencies):
+					len(include_dirs), parse, errors, import_dependencies):
 				assert errors.value is not None, "core.BNParseTypesString returned errors set to None"
 				error_str = errors.value.decode("utf-8")
 				core.free_string(errors)

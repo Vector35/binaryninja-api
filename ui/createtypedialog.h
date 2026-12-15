@@ -20,11 +20,11 @@ class BINARYNINJAUIAPI CreateTypeDialog : public QDialog
 
 	BinaryNinja::TypeContainer m_container;
 	std::vector<BinaryNinja::ParsedType> m_results;
-	std::set<BinaryNinja::QualifiedName> m_typesAllowRedefinition;
+	std::optional<BinaryNinja::QualifiedName> m_editTarget;
 
   public:
-	CreateTypeDialog(QWidget* parent, const BinaryNinja::TypeContainer& container, const QString& title, const QString& definition,
-	    const std::set<BinaryNinja::QualifiedName>& typesAllowRedefinition = {});
+	CreateTypeDialog(QWidget* parent, const BinaryNinja::TypeContainer& container, const QString& title,
+	    const QString& definition, const std::optional<BinaryNinja::QualifiedName>& editTarget = std::nullopt);
 	static CreateTypeDialog* createWithType(QWidget* parent, const BinaryNinja::TypeContainer& container, BinaryNinja::QualifiedName name, TypeRef type);
 
 	std::vector<BinaryNinja::ParsedType> getResults() { return m_results; }

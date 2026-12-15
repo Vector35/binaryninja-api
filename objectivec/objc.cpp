@@ -1382,7 +1382,6 @@ bool ObjCProcessor::ApplyMethodType(Class& cls, Method& method, bool isInstanceM
 	};
 
 	BinaryNinja::QualifiedNameAndType nameAndType;
-	std::set<BinaryNinja::QualifiedName> typesAllowRedefinition;
 
 	auto retType = typeForQualifiedNameOrType(typeTokens[0]);
 

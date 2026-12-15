@@ -4328,16 +4328,12 @@ bool BinaryView::ParsePossibleValueSet(
 
 
 bool BinaryView::ParseTypeString(const string& text, QualifiedNameAndType& result, string& errors,
-    const std::set<QualifiedName>& typesAllowRedefinition, bool importDependencies)
+    const std::set<QualifiedName>&, bool importDependencies)
 {
 	BNQualifiedNameAndType nt;
 	char* errorStr;
 
-	BNQualifiedNameList typesList;
-	typesList.names = AllocAPIStructList<QualifiedName>(typesAllowRedefinition, &typesList.count);
-
-	bool ok = BNParseTypeString(m_object, text.c_str(), &nt, &errorStr, &typesList, importDependencies);
-	FreeAPIStructList<QualifiedName>(typesList.names, typesList.count);
+	bool ok = BNParseTypeString(m_object, text.c_str(), &nt, &errorStr, importDependencies);
 	if (!ok)
 	{
 		errors = errorStr;
@@ -4355,7 +4351,7 @@ bool BinaryView::ParseTypeString(const string& text, QualifiedNameAndType& resul
 
 bool BinaryView::ParseTypeString(const string& source, map<QualifiedName, Ref<Type>>& types,
     map<QualifiedName, Ref<Type>>& variables, map<QualifiedName, Ref<Type>>& functions, string& errors,
-    const std::set<QualifiedName>& typesAllowRedefinition, bool importDependencies)
+    const std::set<QualifiedName>&, bool importDependencies)
 {
 	BNTypeParserResult result;
 	char* errorStr = nullptr;
@@ -4364,20 +4360,16 @@ bool BinaryView::ParseTypeString(const string& source, map<QualifiedName, Ref<Ty
 	variables.clear();
 	functions.clear();
 
-	BNQualifiedNameList typesList;
-	typesList.names = AllocAPIStructList<QualifiedName>(typesAllowRedefinition, &typesList.count);
-
 	vector<const char*> options;
 	vector<const char*> includeDirs;
 
 	bool ok = BNParseTypesString(m_object, source.c_str(), options.data(), options.size(),
-		includeDirs.data(), includeDirs.size(), &result, &errorStr, &typesList, importDependencies);
+		includeDirs.data(), includeDirs.size(), &result, &errorStr, importDependencies);
 	if (errorStr)
 	{
 		errors = errorStr;
 		BNFreeString(errorStr);
 	}
-	FreeAPIStructList<QualifiedName>(typesList.names, typesList.count);
 	if (!ok)
 		return false;
 
@@ -4402,11 +4394,8 @@ bool BinaryView::ParseTypeString(const string& source, map<QualifiedName, Ref<Ty
 
 
 bool BinaryView::ParseTypesFromSource(const string& source, const vector<string>& options, const vector<string>& includeDirs,
-	TypeParserResult& result, string& errors, const std::set<QualifiedName>& typesAllowRedefinition, bool importDependencies)
+	TypeParserResult& result, string& errors, const std::set<QualifiedName>&, bool importDependencies)
 {
-	BNQualifiedNameList typesList;
-	typesList.names = AllocAPIStructList<QualifiedName>(typesAllowRedefinition, &typesList.count);
-
 	vector<const char*> coreOptions;
 	coreOptions.reserve(options.size());
 	for (auto& option : options)
@@ -4421,13 +4410,12 @@ bool BinaryView::ParseTypesFromSource(const string& source, const vector<string>
 	char* errorStr = nullptr;
 
 	bool ok = BNParseTypesString(m_object, source.c_str(), coreOptions.data(), coreOptions.size(),
-		coreIncludeDirs.data(), coreIncludeDirs.size(), &apiResult, &errorStr, &typesList, importDependencies);
+		coreIncludeDirs.data(), coreIncludeDirs.size(), &apiResult, &errorStr, importDependencies);
 	if (errorStr)
 	{
 		errors = errorStr;
 		BNFreeString(errorStr);
 	}
-	FreeAPIStructList<QualifiedName>(typesList.names, typesList.count);
 	if (!ok)
 		return false;
 

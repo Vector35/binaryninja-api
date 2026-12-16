@@ -64,9 +64,8 @@ def pop_var(filename):
 	:param filename: Filename to load the entries and data from.
 	:return: Tuple containing a list of NavItemEntrys and the data in the file.
 	"""
-	fp = open(filename)
-	file_data = fp.read()
-	fp.close()
+	with open(filename, encoding="utf-8") as fp:
+		file_data = fp.read()
 	data_string = file_data.split(' =', 1)[1][:-1]
 	data = json.loads(data_string)
 	items = []
@@ -319,7 +318,7 @@ def minifier():
 
 	# Load navtreedata.js which contains NAVTREE and NAVTREEINDEX definitions (Doxygen 1.15+)
 	if os.path.exists("html/navtreedata.js"):
-		with open("html/navtreedata.js", "r") as fp:
+		with open("html/navtreedata.js", encoding="utf-8") as fp:
 			navtree_built_data += fp.read() + "\n"
 			deletion_queue.append("html/navtreedata.js")
 
@@ -327,7 +326,7 @@ def minifier():
 	# This also saves another ~60 files.
 	for nav_tree_index_file in sorted(os.listdir("html")):
 		if 'navtreeindex' in nav_tree_index_file:
-			with open("html/" + nav_tree_index_file, "r") as fp:
+			with open("html/" + nav_tree_index_file, encoding="utf-8") as fp:
 				navtree_built_data += fp.read() + "\n"
 				deletion_queue.append("html/" + nav_tree_index_file)
 
@@ -339,7 +338,7 @@ def minifier():
 
 	navtree_built_data = navtree_built_data.replace("\n", "")
 
-	fp = open("html/navtree.js", "r")
+	fp = open("html/navtree.js", encoding="utf-8")
 	navtree_orig = fp.read()
 	fp.close()
 
@@ -353,7 +352,7 @@ def minifier():
 
 	navtree = navtree_built_data + "\n" + nav_tree_fixed
 
-	fp = open("html/navtree.js", "w")
+	fp = open("html/navtree.js", "w", encoding="utf-8")
 	fp.write(navtree)
 	fp.close()
 
@@ -397,7 +396,7 @@ def remove_navtreedata_references():
 	html_files = sorted(glob.glob("html/**/*.html", recursive=True))
 	count = 0
 	for html_file in html_files:
-		with open(html_file, 'r') as f:
+		with open(html_file, encoding="utf-8") as f:
 			content = f.read()
 
 		# Remove the navtreedata.js script tag
@@ -407,7 +406,7 @@ def remove_navtreedata_references():
 				'',
 				content
 			)
-			with open(html_file, 'w') as f:
+			with open(html_file, 'w', encoding="utf-8") as f:
 				f.write(new_content)
 			count += 1
 
@@ -419,14 +418,14 @@ def remove_missing_jquery_references():
 		return
 
 	for html_file in sorted(glob.glob("html/**/*.html", recursive=True)):
-		with open(html_file, 'r') as f:
+		with open(html_file, encoding="utf-8") as f:
 			content = f.read()
 		content = re.sub(
 			r'<script type="text/javascript" src="(?:\.\./)*jquery\.js"></script>\s*\n',
 			'',
 			content
 		)
-		with open(html_file, 'w') as f:
+		with open(html_file, 'w', encoding="utf-8") as f:
 			f.write(content)
 
 

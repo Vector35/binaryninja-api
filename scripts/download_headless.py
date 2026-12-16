@@ -16,6 +16,7 @@ class DownloadException(Exception):
 
 url = 'https://master.binary.ninja/headless-download'
 min_download = 8192
+platforms = ['linux', 'linux-arm', 'macosx', 'win64']
 
 
 def get_system_license_path() -> Path:
@@ -47,7 +48,7 @@ def get_serial_from_license(path: str) -> str:
 		raise ValueError(f'No "Headless" license in {path}')
 
 
-def download_headless(serial: str, output_path: str = None, dev: bool = False) -> str:
+def download_headless(serial: str, output_path: str = None, dev: bool = False, platform: str = 'linux') -> str:
 	"""Downloads the headless Binary Ninja installation binaries.
 
 	:param serial: Serial number for verification
@@ -56,9 +57,11 @@ def download_headless(serial: str, output_path: str = None, dev: bool = False) -
 	:type output_path: str, optional
 	:param dev: set to True if you wish to download 'dev' branch, defaults to False
 	:type dev: bool, optional
+	:param platform: one of 'linux', 'linux-arm', 'macosx' or 'win64', defaults to 'linux'
+	:type platform: str, optional
 	:raises DownloadException: On failure to download the requested binaries.
 	"""
-	r = requests.get(url, {'serial': serial, 'dev': str(dev).lower()})
+	r = requests.get(url, {'serial': serial, 'dev': str(dev).lower(), 'platform': platform})
 	results = json.loads(r.text)
 	if not results['ok']:
 		message = results.get('message', 'No additional information available.')
@@ -85,8 +88,10 @@ def install_zip(zippath: str, installpath: str, clean: bool):
 
 def download_and_install(
   serial: str = None, downloaddir: str = None, dev: bool = False, clean: bool = False, install: bool = False,
-  installdir: str = '/usr/local/bin'
+  installdir: str = '/usr/local/bin', platform: str = 'linux'
 ):
+	if install and platform not in ('linux', 'linux-arm'):
+		raise ValueError(f'Install is only supported for linux and linux-arm, not {platform}')
 	env_lic = 'BN_HEADLESS_LICENSE'
 	if serial is None:
 		if env_lic in os.environ:
@@ -95,7 +100,7 @@ def download_and_install(
 			license_path = get_system_license_path()
 		serial = get_serial_from_license(license_path)
 
-	download_path = download_headless(serial, downloaddir, dev)
+	download_path = download_headless(serial, downloaddir, dev, platform)
 	logging.info(f"Successfully downloaded to: {download_path}")
 	if install is True:
 		install_zip(download_path, installdir, clean)
@@ -107,6 +112,7 @@ if __name__ == '__main__':
 	parser = argparse.ArgumentParser(description='Download a Binary Ninja installer given a headless license')
 	parser.add_argument('--serial', default=None, help='serial number')
 	parser.add_argument('--dev', default=False, action='store_true', help='download the development branch')
+	parser.add_argument('-p', '--platform', default='linux', choices=platforms, help='platform to download (default: linux)')
 	parser.add_argument('--output', default=None, help='path to write the file to (defaults to current directory)')
 	parser.add_argument('-q', '--quiet', default=False, action='store_true', help='Don\'t show any output')
 	parser.add_argument('-i', '--install', default=False, action='store_true', help='Install after downloading')
@@ -120,7 +126,7 @@ if __name__ == '__main__':
 	if args.quiet:
 		logging.disable()
 	try:
-		download_and_install(args.serial, args.output, args.dev, args.clean, args.install, args.dir)
+		download_and_install(args.serial, args.output, args.dev, args.clean, args.install, args.dir, args.platform)
 	except Exception as e:
 		logging.critical(e)
 		sys.exit(1)

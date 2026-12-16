@@ -56,6 +56,7 @@ The previous tools are used to generate our documentation but are not distribute
     - [cppmcp] ([cppmcp license] - MIT) the MCP protocol dispatcher and transport shape are adapted from it
 
 * Other
+    - [GNU GDB] ([GNU GDB license] - GPLv3 or later) used by the GDB MI debugger adapter
     - [yasm] ([yasm license] - 2-clause BSD) used for assembling x86 and x64
     - [xed] ([xed license] - Apache License 2.0) used for disassembling x86, x64, and x16
     - [capstone] ([capstone license] - 3-clause BSD) used in the [PPC architecture module] as an example of how to wrap an external disassembler
@@ -205,6 +206,8 @@ Please note that we offer no support for running Binary Ninja with modified Qt l
 [tarball]: https://binary.ninja/qt6.11.1.tar.xz
 [patch]: https://binary.ninja/qt6.11.1.patch
 [qt-build]: https://github.com/Vector35/qt-build
+[GNU GDB license]: https://www.gnu.org/licenses/gpl-3.0.html
+[GNU GDB]: https://sourceware.org/gdb/
 [yasm license]: https://github.com/yasm/yasm/blob/master/BSD.txt
 [yasm]: https://github.com/yasm/yasm
 [xed]: http://www.github.com/intelxed/xed/

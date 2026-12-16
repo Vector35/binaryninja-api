@@ -18,6 +18,7 @@ LibrariesWidget::LibrariesWidget(QWidget* parent, BinaryViewRef bv)
 			auto lib = libNames[i];
 			auto typeLib = typeLibPaths[i];
 			auto libWidget = new QLabel(QString::fromStdString("  " + lib));
+			libWidget->setTextFormat(Qt::PlainText);
 			QString toolTip;
 			auto style = QPalette(palette());
 			if (typeLib.empty())
@@ -37,7 +38,11 @@ LibrariesWidget::LibrariesWidget(QWidget* parent, BinaryViewRef bv)
 	else if (libMetadata && libMetadata->IsStringList())
 	{
 		for (const auto& lib : libMetadata->GetStringList())
-			layout->addWidget(new QLabel(QString::fromStdString(lib)));
+		{
+			auto* libWidget = new QLabel(QString::fromStdString(lib));
+			libWidget->setTextFormat(Qt::PlainText);
+			layout->addWidget(libWidget);
+		}
 	}
 	else
 	{

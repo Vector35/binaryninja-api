@@ -211,6 +211,7 @@ void SectionsWidget::rebuildLayout()
 			semantics = "Writable Data";
 
 		QLabel* nameLabel = new QLabel(QString::fromStdString(name));
+		nameLabel->setTextFormat(Qt::PlainText);
 		nameLabel->setFont(getMonospaceFont(this));
 		m_layout->addWidget(nameLabel, row, 0);
 
@@ -229,6 +230,7 @@ void SectionsWidget::rebuildLayout()
 		permissionsLabel->setFont(getMonospaceFont(this));
 		m_layout->addWidget(permissionsLabel, row, 2);
 		QLabel* typeLabel = new QLabel(typeName);
+		typeLabel->setTextFormat(Qt::PlainText);
 		typeLabel->setFont(getMonospaceFont(this));
 		m_layout->addWidget(typeLabel, row, 3);
 		QLabel* semanticsLabel = new QLabel(semantics);

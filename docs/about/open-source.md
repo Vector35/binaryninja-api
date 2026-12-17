@@ -129,16 +129,16 @@ Due to its different document generation system, all our rust dependencies and t
 
 ## Building Qt
 
-Binary Ninja uses [Qt 6.11] under an LGPLv3 license which requires that we host the original sources used to build Qt for
-our application along with instructions on how that source may be re-built and can replace the version of Qt shipped
-with Binary Ninja.
+Binary Ninja uses [Qt 6.12.1] under the LGPLv3. The instructions below provide the corresponding source and explain how
+to rebuild and replace the Qt libraries shipped with Binary Ninja.
 
 Please note that we offer no support for running Binary Ninja with modified Qt libraries.
 
 1. Follow the installation requirements on the [Building Qt 6 from Git] page.
-2. Download the Qt 6.11.1 [tarball] from binary.ninja. The Qt code has a [patch] applied but is ABI compatible with the
-   official Qt release.
-3. Next, build Qt with the [qt-build] repository. Alternatively, build Qt using the aforementioned instructions.
+2. Download and extract the [Qt 6.12.1 source tarball]. It includes the Qt and PySide sources with our changes already
+   applied. The [Qt patchset] is also available separately.
+3. Follow the instructions in the [matching qt-build revision]. To build from the tarball, pass the extracted Qt and
+   PySide directories to `mise build --` using `--qt-source` and `--pyside-source`, respectively.
 4. On macOS, you will need to disable the code-signing signature since it would otherwise prevent changes to binaries or shared libraries.
 5. Finally, replace the built libraries:
      - On macOS, replace the `QtCore.framework`, `QtDBus.framework`, `QtGui.framework`, `QtNetwork.framework`, `QtPrintSupport.framework`, `QtWidgets.framework` folders inside of `/Applications/Binary Ninja.app/Contents/Frameworks`
@@ -146,7 +146,7 @@ Please note that we offer no support for running Binary Ninja with modified Qt l
      - On Linux, replace the `libQt6Core.so.6`, `libQt6DBus.so.6`, `libQt6Gui.so.6`, `libQt6Network.so.6`, `libQt6Widgets.so.6`, `libQt6XcbQpa.so.6` files wherever Binary Ninja was extracted.
 
 [Building Qt 6 from Git]: https://wiki.qt.io/Building_Qt_6_from_Git
-[Qt 6.11]: https://www.qt.io/licensing/open-source-lgpl-obligations
+[Qt 6.12.1]: https://www.qt.io/licensing/open-source-lgpl-obligations
 [abseil-cpp]: https://github.com/abseil/abseil-cpp
 [abseil-cpp license]: https://github.com/abseil/abseil-cpp/blob/master/LICENSE
 [Bebas Neue]: https://github.com/dharmatype/Bebas-Neue
@@ -203,9 +203,9 @@ Please note that we offer no support for running Binary Ninja with modified Qt l
 [sphinx]: https://www.sphinx-doc.org/en/master/
 [sqlite license]: https://www.sqlite.org/copyright.html
 [sqlite]: https://www.sqlite.org/index.html
-[tarball]: https://binary.ninja/qt6.11.1.tar.xz
-[patch]: https://binary.ninja/qt6.11.1.patch
-[qt-build]: https://github.com/Vector35/qt-build
+[Qt 6.12.1 source tarball]: https://binary.ninja/qt6.12.1.tar.xz
+[Qt patchset]: https://binary.ninja/qt6.12.1.patch
+[matching qt-build revision]: https://github.com/Vector35/qt-build/tree/aebe641890ec13f6adb1b2aec49f322d0a1cf0b5
 [yasm license]: https://github.com/yasm/yasm/blob/master/BSD.txt
 [yasm]: https://github.com/yasm/yasm
 [xed]: http://www.github.com/intelxed/xed/

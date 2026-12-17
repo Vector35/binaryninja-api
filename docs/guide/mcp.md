@@ -19,7 +19,7 @@ The exact tool list may change as the MCP server develops, but both server varia
 - **Program structure**: list entry points, segments, sections, symbols, imports, exports, relocations, data variables, and strings.
 - **Memory inspection**: read bytes from a BinaryView and receive the result as hex and base64.
 - **Function inspection**: list and search functions, request function metadata, render disassembly, render decompiled Pseudo C, render IL, inspect basic blocks, callers, callees, cross-references, stack layout, and complexity metrics.
-- **Analysis edits**: create functions, bookmarks, and tags, and edit existing analysis information such as comments, symbols, and function prototypes.
+- **Analysis edits**: create and delete functions; create bookmarks; list, create, modify, and delete tags; and edit comments, symbols, and function prototypes.
 
 Use your MCP client's tool listing UI or command to see the complete set of tools available in your installed Binary Ninja version.
 
@@ -27,7 +27,7 @@ Plugins can add their own tools, which both server variants offer alongside the 
 
 ### Creating Functions, Bookmarks, and Tags
 
-Pass a `binary` handle from `bn_binary_list` or `bn_binary_open` and an `address` expression to each of these tools:
+Pass a `binary` handle from `bn_binary_list` or `bn_binary_open`. Function and bookmark creation require an `address` expression. Tag creation can take an `address` or target an entire `function`.
 
 | Tool | Additional arguments and behavior |
 | --- | --- |
@@ -43,13 +43,40 @@ For example, call `bn_bookmark_create` with:
 {"binary": "<handle>", "address": "0x401020", "text": "Review initialization"}
 ```
 
-If the call returns `ambiguous_function`, choose a location from `details.candidates` and retry with its `function` start address and any selectors needed. `arch` is the function's entry architecture; `addressArch` selects the block architecture when one function has blocks of different architectures at the target address. For example, to choose between functions with the same start and entry architecture on different platforms:
+If an address-based bookmark or tag call returns `ambiguous_function`, choose a location from `details.candidates` and retry with its `function` start address and any selectors needed. `arch` is the function's entry architecture; `addressArch` selects the block architecture when one function has blocks of different architectures at the target address. For example, to choose between functions with the same start and entry architecture on different platforms:
 
 ```json
 {"binary": "<handle>", "address": "0x401020", "text": "Review initialization", "function": "0x401000", "platform": "linux-x86_64"}
 ```
 
 To persist these edits headlessly, open an existing `.bndb` before editing and call `bn_binary_save` afterward. If you started from a raw binary, use the GUI to create the analysis database; the headless server cannot choose a Save As destination and can return `requires_user_choice`.
+
+### Listing Tags and Editing Existing Analysis
+
+| Tool | Additional arguments and behavior |
+| --- | --- |
+| `bn_tag_list` | Lists tag attachments and their IDs, including whole-function, code-address, and data tags. Use `address` or `type` to filter by exact match, or `userOnly: true` to exclude automatic references, notifications, and bookmarks. Use `offset` and `limit` to page through results. |
+| `bn_tag_modify` | Pass `tagId` from `bn_tag_list` or `bn_tag_create`, and replacement `text`. An empty string clears the text. The category and locations stay unchanged; all locations sharing that ID show the new text. |
+| `bn_tag_delete` | Pass `tagId`. Removes the tag from all its locations without deleting its category. |
+| `bn_bookmark_modify`, `bn_bookmark_delete` | Pass the `tagId` returned by `bn_bookmark_create` or listed by `bn_tag_list` with `type: "Bookmarks"`. The list includes numbered slots, but neither tool can change them. Modifying requires a non-blank `text` label that does not start with an integer. |
+| `bn_tag_type_list`, `bn_tag_type_create`, `bn_tag_type_modify`, `bn_tag_type_delete` | Manage user tag categories. Listing includes empty categories. Modify by `tagTypeId` and supply any of `name`, `icon`, and `visible`. Deleting a nonempty category requires `removeTags: true`. Categories containing automatic references cannot be deleted. Bookmark and notification categories are protected. |
+| `bn_function_delete` | Pass `function` as an exact function start. Use `arch` and `platform` to disambiguate overlapping functions. Removes the analysis function and prevents automatic rediscovery without changing bytes or symbols. Entry points are protected. |
+
+To tag a whole function, call `bn_tag_create` with `function` and `type` but no `address`. Tag modification and deletion are limited to user tags without automatic references.
+
+`bn_comment_list` discovers view-level, whole-function, and instruction comments. For `bn_comment_get`, `bn_comment_set`, and `bn_comment_delete`, pass `comment` alone for a view-level address comment, `function` alone for a whole-function comment, or both for an instruction comment within that function. Use `arch` and `platform` when more than one function starts at the same address.
+
+Use the list's `address` column as the `comment` input for `view` and `instruction` rows. For a `function` row, pass only the function selector, not `comment`. Nonempty instruction comments require an analyzed block of the selected function at that address. If the address no longer belongs to the function, you can still read or delete an existing comment.
+
+### Components and Memory Mappings
+
+- `bn_component_list`, `bn_component_create`, `bn_component_modify`, and `bn_component_delete` manage the component tree. Use the component IDs from the list to rename or move components; the root cannot be modified or deleted. Set `recursive: true` to delete a subtree. Deleting a component does not delete the underlying functions or data variables.
+- `bn_component_member_list`, `bn_component_member_add`, and `bn_component_member_remove` manage direct membership. Add or remove one existing `function` or `datavar` at a time.
+- `bn_segment_create`, `bn_segment_modify`, and `bn_segment_delete` manage user segments. Use `bn_segment_list` with `userOnly: true` to find identifiable user mappings. Pass the exact start as `segment` to modify or delete one. After moving a segment, use the new `segment` value returned by the edit. Raw views do not support user segments. Creation and modification validate the virtual range, backing data, and flags. They reject new overlaps rather than replacing another mapping; automatic segments are not editable.
+
+The public memory map can split one segment into several regions. The user-only list combines a backed region with its zero-fill tail and skips ambiguous overlays. Fully unbacked regions lack ownership information, so the list includes only those created through MCP in the current session. If you know the exact start of an existing unbacked user segment, you can still modify or delete it.
+
+Edits are undoable in Binary Ninja. The MCP tools do not expose undo history or execute undo or redo.
 
 ## Tool Calling Conventions
 
@@ -81,7 +108,7 @@ Examples:
 {"binary": "<handle>", "start": ".text", "length": "0n256"}
 ```
 
-Use address expressions for fields named `address`, `start`, `end`, `function`, `symbol`, `comment`, and `datavar`. Use JSON integers or expression strings for byte-span input parameters such as `length` when the tool input schema advertises them. A `length` output column is returned metadata and does not imply that the tool accepts a `length` input. Metadata parameters such as pagination `offset` and `limit`, symbol `ordinal`, and collection caps such as `maxItems` are JSON integers only.
+Use address expressions for fields named `address`, `start`, `end`, `function`, `symbol`, `comment`, `datavar`, and the `segment` edit selector. Use JSON integers or expression strings for byte-span input parameters such as `length` when the tool input schema advertises them. A `length` output column is returned metadata and does not imply that the tool accepts a `length` input. Metadata parameters such as pagination `offset` and `limit`, symbol `ordinal`, and collection caps such as `maxItems` are JSON integers only.
 
 Function tools identify a function by its start address expression:
 
@@ -95,7 +122,7 @@ If functions at the same start address have different entry architectures, use `
 {"binary": "<handle>", "function": "0x401000", "arch": "x86_64"}
 ```
 
-If they also share an entry architecture, this selector is still ambiguous. Bookmark and tag creation can additionally select a `platform`, as shown in [Creating Functions, Bookmarks, and Tags](#creating-functions-bookmarks-and-tags).
+If they also share an entry architecture, use `platform` where the tool schema supports it. For example, bookmark and tag creation can select a platform as shown in [Creating Functions, Bookmarks, and Tags](#creating-functions-bookmarks-and-tags).
 
 ### Ranges, Queries, and Pagination
 
@@ -109,7 +136,7 @@ Use either `address` or `start`, not both. Use either `length` or `end`, not bot
 
 `query` fields are case-insensitive substring filters, not regular expressions.
 
-Entry point, segment, and section list tools are pagination-only; use their returned address, start, end, and length columns as output metadata.
+Entry point, segment, and section list tools do not take address-range filters. `bn_segment_list` additionally accepts `userOnly` to select source user mappings instead of resolved segments.
 
 Large lists are paginated with `offset` and `limit`. Responses include `count`, `total`, `nextOffset`, and `truncated`; if `truncated` is true, call the same tool again with `offset` set to `nextOffset`. A page also ends early once its rows reach about 32 KB. The response then sets `truncatedBy` to `"bytes"`.
 

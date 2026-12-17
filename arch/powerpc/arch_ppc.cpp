@@ -404,8 +404,8 @@ class PowerpcArchitecture: public Architecture
 		}
 
 		uint32_t bo = instruction.operands[0].uimm;
-		const uint64_t next = (decodeFlags & DECODE_FLAGS_VLE) ? uint32_t(addr + instructionLength)
-			: addr + instructionLength;
+		const uint64_t fallthrough = addr + instructionLength;
+		const uint64_t next = (decodeFlags & DECODE_FLAGS_VLE) ? uint32_t(fallthrough) : fallthrough;
 
 		switch (instruction.id)
 		{
@@ -415,14 +415,11 @@ class PowerpcArchitecture: public Architecture
 			{
 				uint64_t target = instruction.operands[0].label;
 
-				if (instruction.flags.lk)
-				{
-					// In PIC code, bl to the following instruction puts PC in LR.
-                    // We do not want to add a branch in that case.
-					if (target != next)
-						result.AddBranch(CallDestination, target);
-				}
-				else
+				// PIC code uses bl to the next instruction to set LR. The default
+				// fallthrough cannot follow it across the VLE address wrap.
+				if (instruction.flags.lk && target != next)
+					result.AddBranch(CallDestination, target);
+				else if (!instruction.flags.lk || next != fallthrough)
 					result.AddBranch(UnconditionalBranch, target);
 				break;
 			}
@@ -433,7 +430,9 @@ class PowerpcArchitecture: public Architecture
 			{
 				uint64_t target = instruction.operands[2].label;
 
-				if (target != next)
+				if (target == next && next != fallthrough)
+					result.AddBranch(UnconditionalBranch, next);
+				else if (target != next)
 				{
 					if ((bo & 0x14) == 0x14)
 					{

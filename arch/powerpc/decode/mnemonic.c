@@ -2078,17 +2078,17 @@ const char* GetMnemonic(const Instruction* instruction)
 		case PPC_ID_VLE_E_SUBFICx: return RcMnemonic(instruction, SubMnemVle32SUBFICx);
 		case PPC_ID_VLE_E_XORIx: return RcMnemonic(instruction, SubMnemVle32XORIx);
 
-		case PPC_ID_VLE_E_LDVGPRW: return "e_ldvgprw";
-		case PPC_ID_VLE_E_LDVSPRW: return "e_ldvsprw";
-		case PPC_ID_VLE_E_LDVSRRW: return "e_ldvsrrw";
-		case PPC_ID_VLE_E_LDVCSRRW: return "e_ldvcsrrw";
-		case PPC_ID_VLE_E_LDVDSRRW: return "e_ldvdsrrw";
+		case PPC_ID_VLE_E_LDVGPRW: return "e_lmvgprw";
+		case PPC_ID_VLE_E_LDVSPRW: return "e_lmvsprw";
+		case PPC_ID_VLE_E_LDVSRRW: return "e_lmvsrrw";
+		case PPC_ID_VLE_E_LDVCSRRW: return "e_lmvcsrrw";
+		case PPC_ID_VLE_E_LDVDSRRW: return "e_lmvdsrrw";
 		case PPC_ID_VLE_E_STMVGPRW: return "e_stmvgprw";
 		case PPC_ID_VLE_E_STMVSPRW: return "e_stmvsprw";
 		case PPC_ID_VLE_E_STMVSRRW: return "e_stmvsrrw";
 		case PPC_ID_VLE_E_STMVCSRRW: return "e_stmvcsrrw";
 		case PPC_ID_VLE_E_STMVDSRRW: return "e_stmvdsrrw";
-		case PPC_ID_VLE_E_LDVMCSRRW: return "e_ldvmcsrrw";
+		case PPC_ID_VLE_E_LDVMCSRRW: return "e_lmvmcsrrw";
 		case PPC_ID_VLE_E_STMVMCSRRW: return "e_stmvmcsrrw";
 
 		case PPC_ID_VLE_SE_ADD: return "se_add";

@@ -200,43 +200,30 @@ static bool LiftBranches(Architecture* arch, LowLevelILFunction &il, const Instr
 	bool vleEnabled)
 {
 	size_t addressSize_l = arch->GetAddressSize();
-	const uint64_t next = vleEnabled ? uint32_t(addr + instruction->numBytes) : addr + instruction->numBytes;
+	const uint64_t fallthrough = addr + instruction->numBytes;
+	const uint64_t next = vleEnabled ? uint32_t(fallthrough) : fallthrough;
 	switch (instruction->id)
 	{
 		case PPC_ID_Bx:
 		{
 			uint64_t target = instruction->operands[0].label;
-			if (instruction->flags.lk && target == next)
+			if (instruction->flags.lk)
 			{
-				il.AddInstruction(il.SetRegister(addressSize_l, PPC_REG_LR,
-					il.ConstPointer(addressSize_l, target)));
-				break;
-			}
-
-			BNLowLevelILLabel* label = il.GetLabelForAddress(arch, target);
-
-			if (label && !(instruction->flags.lk && target != next))
-			{
-				/* branch to an instruction within the same function -- take
-				 * 'lk' bit behavior into account, but don't emit as a call
-				 */
-				if (instruction->flags.lk)
+				if (target != next)
 				{
-					il.AddInstruction(il.SetRegister(addressSize_l, PPC_REG_LR, il.ConstPointer(addressSize_l, next)));
-				}	
+					il.AddInstruction(il.Call(il.ConstPointer(addressSize_l, target)));
+					break;
+				}
 
+				il.AddInstruction(il.SetRegister(addressSize_l, PPC_REG_LR, il.ConstPointer(addressSize_l, next)));
+				if (next == fallthrough)
+					break;
+			}
+
+			if (auto label = il.GetLabelForAddress(arch, target))
 				il.AddInstruction(il.Goto(*label));
-			}
 			else
-			{
-				ExprId dest = il.ConstPointer(addressSize_l, target);
-
-				if (instruction->flags.lk)
-					il.AddInstruction(il.Call(dest));
-				else
-					il.AddInstruction(il.Jump(dest));
-			}
-
+				il.AddInstruction(il.Jump(il.ConstPointer(addressSize_l, target)));
 			break;
 		}
 		case PPC_ID_BCx: /* bc */
@@ -295,6 +282,8 @@ static bool LiftBranches(Architecture* arch, LowLevelILFunction &il, const Instr
 			{
 				il.MarkLabel(*falseLabel);
 			}
+			if (next != fallthrough && !existingFalseLabel && (wasConditionalBranch || target == next))
+				il.AddInstruction(il.Jump(il.ConstPointer(addressSize_l, next)));
 
 			break;
 		}
@@ -1328,8 +1317,7 @@ static void LiftDivide(LowLevelILFunction& il, Instruction* instruction, size_t 
 		RecordCR0(il, ops[0].reg, size);
 }
 
-/* returns TRUE - if this IL continues
-          FALSE - if this IL terminates a block */
+// Successful lifts include instructions that terminate a basic block.
 bool GetLowLevelILForPPCInstruction(Architecture *arch, LowLevelILFunction &il,
 	Instruction* instruction, uint64_t addr, uint32_t decodeFlags)
 {
@@ -3191,7 +3179,7 @@ bool GetLowLevelILForPPCInstruction(Architecture *arch, LowLevelILFunction &il,
 				il.AddInstruction(il.SetRegister(4, PPC_REG_MSR, il.Register(4, savedPC + 1)));
 				// Resume the interrupted context, rather than returning to a caller.
 				il.AddInstruction(il.Jump(il.And(4, il.Register(4, savedPC), il.Const(4, 0xfffffffe))));
-				return false;
+				break;
 			}
 			[[fallthrough]];
 		case PPC_ID_RFID:
@@ -3205,7 +3193,7 @@ bool GetLowLevelILForPPCInstruction(Architecture *arch, LowLevelILFunction &il,
 
 		case PPC_ID_VLE_SE_ILLEGAL:
 			il.AddInstruction(il.Trap(0));
-			return false;
+			break;
 
 		case PPC_ID_TD:
 		case PPC_ID_TDI:

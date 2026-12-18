@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-'''Note that this script will only function for headless licenses at this time.'''
+"""Download Binary Ninja installers using a serial or non-floating license from license.dat."""
 import json
 import os
 import requests
@@ -38,14 +38,14 @@ def get_serial_from_license(path: str) -> str:
 
 	:param path: path to license file
 	:type path: str
-	:raises ValueError: When no headless license is found in the provided license.dat
-	:return: returns the serial number of the headless license
+	:raises ValueError: When no non-floating license is found in the provided license.dat
+	:return: returns the serial number of the first non-floating license
 	:rtype: str
 	"""
 	with open(path) as f:
-		for license in [l for l in json.load(f) if 'Headless' in l['product']]:
+		for license in [l for l in json.load(f) if l.get('type') != 'Floating']:
 			return license['serial']
-		raise ValueError(f'No "Headless" license in {path}')
+		raise ValueError(f'No non-floating license in {path}')
 
 
 def download_headless(serial: str, output_path: str = None, dev: bool = False, platform: str = 'linux') -> str:
@@ -109,7 +109,7 @@ def download_and_install(
 
 if __name__ == '__main__':
 	import argparse
-	parser = argparse.ArgumentParser(description='Download a Binary Ninja installer given a headless license')
+	parser = argparse.ArgumentParser(description=__doc__)
 	parser.add_argument('--serial', default=None, help='serial number')
 	parser.add_argument('--dev', default=False, action='store_true', help='download the development branch')
 	parser.add_argument('-p', '--platform', default='linux', choices=platforms, help='platform to download (default: linux)')

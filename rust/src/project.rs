@@ -116,11 +116,16 @@ impl Project {
         unsafe { BNProjectSetDescription(self.handle.as_ptr(), value.as_ptr()) }
     }
 
-    /// Retrieves metadata stored under a key from the project
-    pub fn query_metadata(&self, key: &str) -> Ref<Metadata> {
+    /// Retrieves metadata stored under a key from the project, or `None` if
+    /// nothing is stored under it.
+    pub fn query_metadata(&self, key: &str) -> Option<Ref<Metadata>> {
         let key = key.to_cstr();
         let result = unsafe { BNProjectQueryMetadata(self.handle.as_ptr(), key.as_ptr()) };
-        unsafe { Metadata::ref_from_raw(result) }
+        if result.is_null() {
+            None
+        } else {
+            Some(unsafe { Metadata::ref_from_raw(result) })
+        }
     }
 
     /// Stores metadata within the project,

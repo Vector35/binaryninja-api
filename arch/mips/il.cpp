@@ -2752,7 +2752,7 @@ bool GetLowLevelILForInstruction(Architecture* arch, uint64_t addr, LowLevelILFu
 				il.FloatSqrt(8, il.RegisterSplit(4, op2.reg | 1, op2.reg & (~1)))));
 		else
 			il.AddInstruction(il.SetRegister(registerSize(op1), op1.reg, il.FloatSqrt(registerSize(op2),
-				il.Register(registerSize(op2), op2.reg), il.Register(registerSize(op3), op3.reg))));
+				il.Register(registerSize(op2), op2.reg))));
 		break;
 	case MIPS_CVT_S_W:
 		il.AddInstruction(il.SetRegister(4, op1.reg, il.IntToFloat(4, ReadILOperand(il, instr, 2, 4))));

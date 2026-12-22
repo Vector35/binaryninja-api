@@ -172,7 +172,7 @@ std::vector<BNExprMapInfo> MediumLevelILFunction::GetLLILSSAToMLILExprMap(bool f
 					info.lowerIndex = oldLLILSSAIndex;
 					info.higherIndex = newExprIndex;
 					info.lowerToHigherDirect = newDirect && oldReverseDirect == oldExprIndex;
-					info.higherToLowerDirect = newDirect && oldExprIndex == oldLLILSSADirect;
+					info.higherToLowerDirect = newDirect && oldLLILSSAIndex == oldLLILSSADirect;
 					info.mapLowerToHigher = oldReverseAll.contains(oldExprIndex);
 					info.mapHigherToLower = true;
 					result.push_back(info);

@@ -69,7 +69,7 @@ int main(int argc, char* argv[])
 
 		for (size_t i = 0; i < il_func->GetInstructionCount(); i++)
 		{
-			auto instr = (*il_func)[il_func->GetIndexForInstruction(i)];
+			auto instr = il_func->GetInstruction(i);
 
 			if (instr.operation == LLIL_SYSCALL)
 			{

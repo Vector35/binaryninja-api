@@ -418,6 +418,9 @@ pub fn is_address_relocatable(relocatable_regions: &[Range<u64>], address: u64) 
 ///
 /// Currently, segments are used by default, however, if the only segment is based at 0, then we fall
 /// back to using sections.
+///
+/// If there are other segments, a segment based at 0 only contributes the addresses at or above
+/// `ADDRESS_RELOCATION_THRESHOLD`, as lower values cannot be told apart from plain constants.
 pub fn relocatable_regions(view: &BinaryView) -> Vec<Range<u64>> {
     // We need to filter out the segment for the synthetic builtins, otherwise we can't get to
     // the path where we look at sections for relocatable regions, this segment is always created
@@ -449,6 +452,17 @@ pub fn relocatable_regions(view: &BinaryView) -> Vec<Range<u64>> {
             .iter()
             .map(|s| s.address_range())
             .collect::<Vec<_>>();
+    } else {
+        // Firmware linked at zero usually has a RAM segment as well, so we never reach the section
+        // fallback, and without this no address in the zero based segment would be masked.
+        // NOTE: The start is raised to the threshold so that small constants are not masked.
+        ranges.extend(
+            view.segments()
+                .iter()
+                .map(|s| s.address_range())
+                .filter(|r| r.start == 0 && r.end > ADDRESS_RELOCATION_THRESHOLD)
+                .map(|r| ADDRESS_RELOCATION_THRESHOLD..r.end),
+        );
     }
 
     ranges

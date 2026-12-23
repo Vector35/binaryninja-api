@@ -2724,13 +2724,46 @@ impl BinaryView {
     }
 
     /// Retrieves a list of addresses pointed to by a given address.
+    ///
+    /// The instruction at `addr` is decoded with `func`'s architecture. That is wrong when the
+    /// instruction belongs to a block of another architecture inside `func`, such as a Thumb
+    /// block inside an `armv7` function, and no references are returned. Use
+    /// [`BinaryView::code_refs_from`] to give the instruction's architecture.
     pub fn code_refs_from_addr(&self, addr: u64, func: Option<&Function>) -> Vec<u64> {
+        let code_ref = CodeReference::new(addr, func.map(|f| f.to_owned()), func.map(|f| f.arch()));
+        self.code_refs_from(&code_ref)
+    }
+
+    /// Retrieves a list of addresses pointed to by the instruction at `source`.
+    ///
+    /// The instruction is decoded with `source.arch`, so pass it the architecture the
+    /// instruction is in, which is not always that of `source.func`. A function can contain
+    /// blocks of more than one architecture, such as Thumb blocks inside an `armv7` function,
+    /// and [`BinaryView::code_refs_from_addr`] always uses the function's. The
+    /// [`CodeReference`]s returned by [`BinaryView::code_refs_to_addr`] and
+    /// [`Function::call_sites`] record the right architecture, so they can be passed back as
+    /// they are. For an address of your own, [`BasicBlock::arch`] of the block containing it
+    /// gives its architecture.
+    ///
+    /// [`BasicBlock::arch`]: crate::basic_block::BasicBlock::arch
+    ///
+    /// ```no_run
+    /// # use binaryninja::binary_view::BinaryView;
+    /// # use binaryninja::function::Function;
+    /// # fn example(view: &BinaryView, func: &Function) {
+    /// for call_site in &func.call_sites() {
+    ///     // `call_site.arch` is the architecture of the calling instruction.
+    ///     for target in view.code_refs_from(&call_site) {
+    ///         println!("{:#x} -> {:#x}", call_site.address, target);
+    ///     }
+    /// }
+    /// # }
+    /// ```
+    pub fn code_refs_from(&self, source: &CodeReference) -> Vec<u64> {
+        let mut raw_source = CodeReference::into_owned_raw(source);
+        let mut count = 0;
         unsafe {
-            let mut count = 0;
-            let code_ref =
-                CodeReference::new(addr, func.map(|f| f.to_owned()), func.map(|f| f.arch()));
-            let mut raw_code_ref = CodeReference::into_owned_raw(&code_ref);
-            let addresses = BNGetCodeReferencesFrom(self.handle, &mut raw_code_ref, &mut count);
+            let addresses = BNGetCodeReferencesFrom(self.handle, &mut raw_source, &mut count);
             let res = std::slice::from_raw_parts(addresses, count).to_vec();
             BNFreeAddressList(addresses);
             res

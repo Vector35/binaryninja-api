@@ -11,6 +11,7 @@ use binaryninja::headless::Session;
 use binaryninja::main_thread::execute_on_main_thread_and_wait;
 use binaryninja::platform::Platform;
 use binaryninja::rc::Ref;
+use binaryninja::references::CodeReference;
 use binaryninja::segment::SegmentBuilder;
 use binaryninja::symbol::{Symbol, SymbolBuilder, SymbolType};
 use binaryninja::Endianness;
@@ -224,6 +225,59 @@ fn test_binary_tags() {
     view.add_tag(0x0, &tag_ty, "t", false);
     view.tag_type_by_name("Test")
         .expect("Failed to get tag type");
+}
+
+#[test]
+fn test_code_refs_from_mixed_arch() {
+    let _session = Session::new().expect("Failed to initialize session");
+    // An armv7 function that switches to Thumb with `bx` and calls 0x100 from Thumb code:
+    //   0x0:   add r0, pc, #1   (arm)
+    //   0x4:   bx r0            (arm)
+    //   0x8:   bl 0x100         (thumb)
+    //   0xc:   bx lr            (thumb)
+    //   0x100: bx lr            (thumb)
+    let mut data = vec![0u8; 0x104];
+    data[..0xe].copy_from_slice(&[
+        0x01, 0x00, 0x8f, 0xe2, 0x10, 0xff, 0x2f, 0xe1, 0x00, 0xf0, 0x7a, 0xf8, 0x70, 0x47,
+    ]);
+    data[0x100..].copy_from_slice(&[0x70, 0x47, 0xc0, 0x46]);
+    let view = BinaryView::from_data(&FileMetadata::new(), &data);
+    let armv7 = Platform::by_name("linux-armv7").expect("Failed to get platform");
+    let func = view
+        .add_user_function_with_platform(0x0, &armv7)
+        .expect("Failed to add function");
+    view.update_analysis_and_wait();
+
+    let thumb_arch = func
+        .basic_blocks()
+        .iter()
+        .find(|block| block.start() == 0x8)
+        .expect("No block at the Thumb address")
+        .arch();
+    assert_eq!(func.arch().name(), "armv7");
+    assert_eq!(thumb_arch.name(), "thumb2");
+
+    // The function's architecture can't decode the Thumb call.
+    assert_eq!(
+        view.code_refs_from_addr(0x8, Some(&func)),
+        Vec::<u64>::new()
+    );
+
+    // The call site records the architecture of the calling instruction.
+    let call_site = func
+        .call_sites()
+        .iter()
+        .find(|call_site| call_site.address == 0x8)
+        .expect("No call site at the Thumb address");
+    assert_eq!(
+        call_site.arch.map(|arch| arch.name()).as_deref(),
+        Some("thumb2")
+    );
+    assert_eq!(view.code_refs_from(&call_site), vec![0x100]);
+
+    // A reference built from the block's architecture works the same way.
+    let source = CodeReference::new(0x8, Some(func.clone()), Some(thumb_arch));
+    assert_eq!(view.code_refs_from(&source), vec![0x100]);
 }
 
 // These are the target files present in OUT_DIR

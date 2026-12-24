@@ -11,6 +11,9 @@ Binary Ninja provides two MCP server variants:
 
 ## Tool Overview
 
+!!! warning "Project support"
+    The `bn_project_*` tools are unavailable in Binary Ninja Free and Personal. You can still use `bn_binary_open` to open individual files and databases in those editions.
+
 The exact tool list may change as the MCP server develops, but both server variants expose tools in the following broad categories:
 
 - **File and view management**: list open files and databases, open a file or database, close or save an open item, list BinaryViews, and select the active BinaryView.

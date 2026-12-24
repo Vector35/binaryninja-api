@@ -7,9 +7,12 @@ Binary Ninja provides two MCP server variants:
 | Variant | Binary | Transport | Availability |
 | --- | --- | --- | --- |
 | GUI MCP server | `binaryninja` | HTTP only | Runs inside the Binary Ninja GUI. Included with every GUI edition and supported on native Windows. |
-| Headless MCP server | `binaryninja_mcp` | stdio only | Runs as a standalone command-line server. Included with Binary Ninja Commercial or Ultimate on macOS and Linux. Native Windows packages do not yet include `binaryninja_mcp.exe`. |
+| Headless MCP server | `binaryninja_mcp` | stdio only | Runs as a standalone command-line server. Included with paid editions of Binary Ninja on macOS and Linux. Windows file-system issues conflict with our auto-updater which is why it does not yet include `binaryninja_mcp.exe`. |
 
 ## Tool Overview
+
+!!! warning "Project support"
+    The `bn_project_*` tools are unavailable in Binary Ninja Free and Personal. You can still use `bn_binary_open` to open individual files and databases in those editions.
 
 The exact tool list may change as the MCP server develops, but both server variants expose tools in the following broad categories:
 
@@ -152,7 +155,7 @@ Use the full path to `binaryninja_mcp` in client configuration unless it is alre
 By default, `binaryninja_mcp` loads plugins the same way as the main Binary Ninja executable. Launch it with `-p`, or set `BN_DISABLE_USER_PLUGINS`, to disable user and Extension Manager plugins for that server process.
 
 !!! warning "Headless Server Availability"
-    The `binaryninja_mcp` headless server is not available in Binary Ninja Free or Personal and is not yet available in native Windows packages. The headless stdio examples below require an edition and platform that include the headless server, or a Linux installation running under WSL.
+    The `binaryninja_mcp` headless server is not available in Binary Ninja Free and is not yet available in native Windows packages. The headless stdio examples below require an edition and platform that include the headless server, or a Linux installation running under WSL.
 
 ## Client Configuration Examples
 

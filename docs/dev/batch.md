@@ -1,12 +1,23 @@
 # Batch Processing and Other Automation Tips
 
-An often asked question of Binary Ninja is "How do I enable batch-processing mode?". The answer is that we don't have one--but the good news is because it doesn't need it! We have an even better solution. BN is simply a library that is trivial to include in your own scripts for batch analysis. As long as you have a Commercial or Ultimate license (or a [headless](https://binary.ninja/purchase/#container:~:text=This%20works%20especially%20well%20with%20our,that%20are%20designed%20for%20headless%2Donly%20installs.) license), it's possible to invoke the core analysis library with all of its APIs without even launching the UI.
+All paid editions, including [Headless](https://binary.ninja/purchase/#detailed), support batch analysis without the UI. Use `bnpython3` or your own Python interpreter.
 
 This document describes some general tips and tricks for effective batch processing. In particular, because Binary Ninja is multithreaded, some methods for faster processing like [multiprocessing](https://docs.python.org/3/library/multiprocessing.html) can have dangerous consequences.
 
+## Run a script with bnpython3
+
+The bundled `bnpython3` can import `binaryninja` without setup. On Linux, check the version and run [first.py](#our-first-script) with these commands.
+
+```bash
+~/binaryninja/bnpython3 -c "import binaryninja; print(binaryninja.core_version())"
+~/binaryninja/bnpython3 first.py
+```
+
+On macOS, use `/Applications/Binary Ninja.app/Contents/MacOS/bnpython3`. On Windows, use `bnpython3.exe` in the [installation directory](../guide/index.md#binary-path).
+
 ## Dedicated Python
 
-While MacOS, Linux, and Windows all ship with python interpreters, those are only tested and intended for use within the scripting console. For headless automation, first install a dedicated python and using the steps in the next section to add the Binary Ninja libraries to the paths of that environment.
+If you prefer your own Python environment, follow the steps below to install the API.
 
 !!! Warning "Warning"
     Do NOT use the Python available in the Windows App Store as its sandbox protections prevent it from working with other libraries.
@@ -126,7 +137,7 @@ We can customize our analysis a lot more granularly than that though. In [`load`
 
 ### On-Disk License
 
-If manually installing a named license on Commercial, Ultimate, or Headless, make sure that your license file is copied to the [appropriate location](https://docs.binary.ninja/guide/index.html#user-folder) (`~/.binaryninja/license.dat` on Linux), or see the next section for an alternative.
+If manually installing a named or computer license, make sure that your license file is copied to the [appropriate location](https://docs.binary.ninja/guide/index.html#user-folder) (`~/.binaryninja/license.dat` on Linux), or see the next section for an alternative.
 
 If using a floating license, you can use the [example code](https://api.binary.ninja/binaryninja.enterprise-module.html#binaryninja.enterprise.LicenseCheckout) to check out a license on the fly.
 

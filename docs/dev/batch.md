@@ -1,6 +1,6 @@
 # Batch Processing and Other Automation Tips
 
-All paid editions, including [Headless](https://binary.ninja/purchase/#container), support batch analysis without the UI. Use `bnpython3` or your own Python interpreter.
+All paid editions, including [Headless](https://binary.ninja/purchase/#detailed), support batch analysis without the UI. Use `bnpython3` or your own Python interpreter.
 
 This document describes some general tips and tricks for effective batch processing. In particular, because Binary Ninja is multithreaded, some methods for faster processing like [multiprocessing](https://docs.python.org/3/library/multiprocessing.html) can have dangerous consequences.
 

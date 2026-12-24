@@ -67,7 +67,7 @@ Only one installation can own the [`binaryninja:` URL handler](index.md#loading-
 
 While third party plugins are not officially supported, there are a number of troubleshooting tips that can help identify the cause. The most important is to enable debug logging as suggested in the previous section. This will often highlight problems with python paths or any other issues that prevent plugins from running.
 
-Additionally, if you're having trouble running a plugin in headless mode (without a GUI calling directly into the core), make sure you're running the Commercial or Ultimate edition of Binary Ninja as the Non-Commercial edition does not support headless processing.
+Additionally, if you're having trouble running a plugin in headless mode (without a GUI calling directly into the core), make sure you're running a paid edition of Binary Ninja as the Free edition does not support headless processing.
 
 Next, if running a python plugin, make sure the python requirements are met by the bundled Python runtime or your configured custom interpreter. Plugin requirements can be installed by the extension manager, by manually copying modules to the `plugins` [folder](./index.md#directories), or by switching to a different interpreter in the settings.
 
@@ -82,7 +82,7 @@ Binary Ninja will refuse to run as root on Linux and macOS platforms. You can wo
 
 ## API
 
- - If the GUI launches, but the license file is not valid when launched from the command-line, check that you're using the right version of Python as only 64-bit Python 3.x versions are supported. Additionally, the [personal][purchase] edition does not support headless operation.
+ - If the GUI launches, but the license file is not valid when launched from the command-line, check that you're using the right version of Python as only 64-bit Python 3.x versions are supported. Additionally, the Free edition does not support headless operation.
 
 ## Database Issues
 
@@ -268,7 +268,6 @@ stdenv.mkDerivation rec {
 [known issues]: https://github.com/Vector35/binaryninja-api/issues
 [recover]: https://binary.ninja/recover.html
 [support]: https://binary.ninja/support.html
-[purchase]: https://binary.ninja/purchase.html
 [slack]: https://slack.binary.ninja
 [hashes]: https://binary.ninja/js/hashes.js
 

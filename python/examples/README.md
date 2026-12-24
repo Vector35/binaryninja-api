@@ -4,7 +4,7 @@ The following examples demonstrate some of the Binary Ninja API. They include bo
 
 ## Stand-alone
 
-These plugins only operate when run directly outside of the UI and require a commercial license
+These plugins only operate when run directly outside of the UI and require a paid license
 
 * bin_info.py - general binary information
 * cli_dis.py - Command line disassembly utility
@@ -15,7 +15,7 @@ These plugins only operate when run directly outside of the UI and require a com
 * pe_stat.py - reimplementation of Z0MBIE's PE_STAT utility
 * version_switcher.py - uses the update API to see raw version notes and manually downgrade or upgrade
 
-To use the stand-alone Python examples, make sure your `PYTHON_PATH` includes the API, as shown below. Please note, this is a feature that requires the "GUI-less processing" capability not available in the personal edition. In the personal edition, all scripts must by run from the integrated python console (follow the directions below under "Loading Plugins" section)
+To use the stand-alone Python examples, make sure your `PYTHON_PATH` includes the API, either by running [install_api.py](../../docs/dev/batch.md#install-the-api) or as shown below. Please note, this is a feature that requires a paid license.
 
 ```
 PYTHONPATH=$PYTHONPATH:/Applications/Binary\ Ninja.app/Contents/Resources/python

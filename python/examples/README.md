@@ -15,10 +15,10 @@ These plugins only operate when run directly outside of the UI and require a pai
 * pe_stat.py - reimplementation of Z0MBIE's PE_STAT utility
 * version_switcher.py - uses the update API to see raw version notes and manually downgrade or upgrade
 
-To use the stand-alone Python examples, make sure your `PYTHON_PATH` includes the API, either by running [install_api.py](../../docs/dev/batch.md#install-the-api) or as shown below. Please note, this is a feature that requires a paid license.
+Run the stand-alone examples with `bnpython3` or use [install_api.py](https://docs.binary.ninja/dev/batch.html#install-the-api) to set up your own Python interpreter. You can also add the API to `PYTHONPATH` manually, as shown here for macOS.
 
-```
-PYTHONPATH=$PYTHONPATH:/Applications/Binary\ Ninja.app/Contents/Resources/python
+```bash
+export PYTHONPATH="/Applications/Binary Ninja.app/Contents/Resources/python${PYTHONPATH:+:$PYTHONPATH}"
 ```
 
 ## GUI Plugins

@@ -45,7 +45,7 @@ updates do not automatically uninstall your custom build.**
 
 - [./test_lifting.py](./test_lifting.py) runs a very basic "lift to string and compare" test
 
-Personal Binary Ninja users can test via the built in console:
+You can also run the test in Binary Ninja's built-in Python console.
 
 ```
 >>> sys.path.append('C:/users/x/documents/binja/ppc-capstone') # Path directory containing test_lifting.py

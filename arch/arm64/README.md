@@ -18,7 +18,7 @@ Disassembly comes from [exarmo](https://crates.io/crates/exarmo-aarch64-capi), t
 
 - [./arm64test.py](./arm64test.py) runs a very basic "lift to string and compare" test
 
-Personal Binary Ninja users can test via the built in console:
+You can also run the test in Binary Ninja's built-in Python console.
 
 ```
 >>> sys.path.append('C:/users/x/onedrive/documents/binja/binaryninja-api/arch/arm64') # Path directory containing arm64test.py

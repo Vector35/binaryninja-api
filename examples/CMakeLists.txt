@@ -13,7 +13,7 @@ if(NOT HEADLESS)
 	add_subdirectory(uinotification)
 endif()
 
-# Commercial+ edition (needs headless support which personal does not include)
+# Skip building the standalone examples in Personal for faster build times even though it supports headless now
 if(NOT PERSONAL)
 	add_subdirectory(bin-info)
 	add_subdirectory(cmdline_disasm)

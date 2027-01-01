@@ -77,6 +77,52 @@ static ExprId GetRotateCarryEffectiveCount(LowLevelILFunction& il, size_t opSize
 	}
 }
 
+// Address size for the memory operands and string-instruction registers of this instruction: the effective address
+// width, which an 0x67 prefix makes differ from the machine mode (32 in 64-bit mode, 16 in 32-bit mode).
+static size_t GetEffectiveAddressSize(const xed_decoded_inst_t* xedd)
+{
+	return xed_operand_values_get_effective_address_width(xed_decoded_inst_operands_const(xedd)) / 8;
+}
+
+
+static xed_reg_enum_t GetSourceIndexRegister(const size_t addrSize)
+{
+	switch (addrSize)
+	{
+	case 2:
+		return XED_REG_SI;
+	case 4:
+		return XED_REG_ESI;
+	default:
+		return XED_REG_RSI;
+	}
+}
+
+
+static xed_reg_enum_t GetDestinationIndexRegister(const size_t addrSize)
+{
+	switch (addrSize)
+	{
+	case 2:
+		return XED_REG_DI;
+	case 4:
+		return XED_REG_EDI;
+	default:
+		return XED_REG_RDI;
+	}
+}
+
+
+// The address held in a string-instruction index register, as a machine-width pointer: computed at the effective
+// address width, then zero-extended when that is narrower than the machine mode.
+static ExprId StringAddress(LowLevelILFunction& il, const xed_decoded_inst_t* xedd, uint32_t reg)
+{
+	const size_t modeSize = xed_decoded_inst_get_machine_mode_bits(xedd) / 8;
+	const size_t addrSize = GetEffectiveAddressSize(xedd);
+	ExprId value = il.Register(addrSize, reg);
+	return addrSize < modeSize ? il.ZeroExtend(modeSize, value) : value;
+}
+
 //TODO handle imms for MPX args
 // For most instructions, instruction_index == operand_index, but some instructions (floating point, some others) have an implicit first operand (st0), so we have to remap things a bit
 // Instruction index represents the 'nth' argument/opcode in the instruction, whereas the operand index is index that XED holds that operand in the instruction
@@ -87,7 +133,13 @@ static size_t GetILOperandMemoryAddress(LowLevelILFunction& il, const xed_decode
 	const xed_operand_values_t*   ov = xed_decoded_inst_operands_const(xedd);
 	const xed_operand_enum_t op_name = xed_operand_name(op);
 	size_t                    offset = BN_INVALID_EXPR;
-	const size_t            addrSize = xed_decoded_inst_get_machine_mode_bits(xedd) / 8;
+	const size_t            modeSize = xed_decoded_inst_get_machine_mode_bits(xedd) / 8;
+	// The effective address is computed at the effective address width (0x67 narrows it) and, except for AGEN
+	// (lea and friends, whose callers convert it to the destination width), zero-extended to the machine width
+	// before a segment base is added.
+	const size_t            addrSize = GetEffectiveAddressSize(xedd);
+	const bool             extendAddr = (addrSize < modeSize) && (op_name != XED_OPERAND_AGEN);
+	const uint64_t          addrMask = (addrSize >= 8) ? ~0ULL : ((1ULL << (addrSize * 8)) - 1);
 
 	switch(op_name)
 	{
@@ -104,10 +156,11 @@ static size_t GetILOperandMemoryAddress(LowLevelILFunction& il, const xed_decode
 		}
 		else if ((base == XED_REG_RIP) || (base == XED_REG_EIP) || (base == XED_REG_IP))  // Resolve RIP to a constant
 		{
+			const size_t ptrSize = extendAddr ? modeSize : addrSize;
 			if (xed_operand_values_has_memory_displacement(ov) && (disp != 0))
-				return il.Operand(instruction_index, il.ConstPointer(addrSize, disp + addr + xed_decoded_inst_get_length(xedd)));
+				return il.Operand(instruction_index, il.ConstPointer(ptrSize, (disp + addr + xed_decoded_inst_get_length(xedd)) & addrMask));
 			else
-				return il.Operand(instruction_index, il.ConstPointer(addrSize, addr + xed_decoded_inst_get_length(xedd)));
+				return il.Operand(instruction_index, il.ConstPointer(ptrSize, (addr + xed_decoded_inst_get_length(xedd)) & addrMask));
 		}
 
 		//  [...+reg] or [...+reg*const] or [reg*const]
@@ -164,6 +217,9 @@ static size_t GetILOperandMemoryAddress(LowLevelILFunction& il, const xed_decode
 			offset = isJmpClass ? il.ConstPointer(addrSize, disp) : il.Const(addrSize, disp);
 		}
 
+		if (extendAddr && offset != BN_INVALID_EXPR)
+			offset = il.ZeroExtend(modeSize, offset);
+
 		// If there's a non-default segment in use
 		xed_reg_enum_t seg = xed_decoded_inst_get_seg_reg(xedd, 0);
 		if (seg != XED_REG_INVALID && !xed_operand_values_using_default_segment(ov, 0))
@@ -174,10 +230,11 @@ static size_t GetILOperandMemoryAddress(LowLevelILFunction& il, const xed_decode
 			else if (seg == XED_REG_GS)
 				seg = XED_REG_GSBASE;
 
+			const size_t segSize = extendAddr ? modeSize : addrSize;
 			if (offset == BN_INVALID_EXPR)  // The only logical path that brings us here with an invalid offset is a disp of 0
-				offset = il.Register(addrSize, seg);
+				offset = il.Register(segSize, seg);
 			else
-				offset = il.Add(addrSize, il.Register(addrSize, seg), offset);
+				offset = il.Add(segSize, il.Register(segSize, seg), offset);
 		}
 
 		break;
@@ -189,9 +246,13 @@ static size_t GetILOperandMemoryAddress(LowLevelILFunction& il, const xed_decode
 		if (base != XED_REG_INVALID)
 		{
 			if ((base == XED_REG_RIP) || (base == XED_REG_EIP) || (base == XED_REG_IP))
-				offset = il.ConstPointer(addrSize, addr);
+				offset = il.ConstPointer(extendAddr ? modeSize : addrSize, addr & addrMask);
 			else
+			{
 				offset = il.Register(addrSize, base);
+				if (extendAddr)
+					offset = il.ZeroExtend(modeSize, offset);
+			}
 		}
 
 		xed_reg_enum_t seg = xed_decoded_inst_get_seg_reg(xedd, 1);
@@ -202,8 +263,9 @@ static size_t GetILOperandMemoryAddress(LowLevelILFunction& il, const xed_decode
 			else if (seg == XED_REG_GS)
 				seg = XED_REG_GSBASE;
 
-			offset = il.Add(addrSize,
-					 	il.Register(addrSize, seg),
+			const size_t segSize = extendAddr ? modeSize : addrSize;
+			offset = il.Add(segSize,
+					 	il.Register(segSize, seg),
 						offset);
 		}
 		break;
@@ -411,7 +473,8 @@ static void Repeat(
 	LowLevelILFunction& il,
 	std::function<void ()> addil)
 {
-	const size_t addrSize = xed_decoded_inst_get_machine_mode_bits(xedd) / 8;
+	// The repeat count is CX, ECX or RCX by the effective address width (0x67 narrows it), not the machine mode.
+	const size_t addrSize = GetEffectiveAddressSize(xedd);
 	LowLevelILLabel trueLabel, falseLabel, doneLabel;
 	const xed_operand_values_t* const ov = xed_decoded_inst_operands_const(xedd);
 
@@ -1772,9 +1835,11 @@ bool GetLowLevelILForInstruction(Architecture* arch, const uint64_t addr, LowLev
 	case XED_ICLASS_REPNE_CMPSB:
 	case XED_ICLASS_CMPSB:
 	{
+		// Index and count registers are selected and stepped at the effective address width (0x67 narrows it).
+		const size_t strSize = GetEffectiveAddressSize(xedd);
 		size_t argSize = 1;
-		uint32_t srcReg = addrSize == 4 ? XED_REG_ESI : XED_REG_RSI;
-		uint32_t dstReg = addrSize == 4 ? XED_REG_EDI : XED_REG_RDI;
+		uint32_t srcReg = GetSourceIndexRegister(strSize);
+		uint32_t dstReg = GetDestinationIndexRegister(strSize);
 		switch (xedd_iClass)
 		{
 		case XED_ICLASS_REPE_CMPSB:
@@ -1805,17 +1870,17 @@ bool GetLowLevelILForInstruction(Architecture* arch, const uint64_t addr, LowLev
 			DirFlagIf(il,
 				[&] ()
 				{
-					il.AddInstruction(il.Sub(argSize, il.Load(argSize, il.Register(addrSize, srcReg)), il.Load(argSize, il.Register(addrSize, dstReg)), IL_FLAGWRITE_ALL));
+					il.AddInstruction(il.Sub(argSize, il.Load(argSize, StringAddress(il, xedd, srcReg)), il.Load(argSize, StringAddress(il, xedd, dstReg)), IL_FLAGWRITE_ALL));
 				},
 				[&] () // Dirflag is 1
 				{
-					il.AddInstruction(il.SetRegister(addrSize, srcReg, il.Sub(addrSize, il.Register(addrSize, srcReg), il.Const(1, argSize))));
-					il.AddInstruction(il.SetRegister(addrSize, dstReg, il.Sub(addrSize, il.Register(addrSize, dstReg), il.Const(1, argSize))));
+					il.AddInstruction(il.SetRegister(strSize, srcReg, il.Sub(strSize, il.Register(strSize, srcReg), il.Const(1, argSize))));
+					il.AddInstruction(il.SetRegister(strSize, dstReg, il.Sub(strSize, il.Register(strSize, dstReg), il.Const(1, argSize))));
 				},
 				[&] () // Dirflag is 0
 				{
-					il.AddInstruction(il.SetRegister(addrSize, srcReg, il.Add(addrSize, il.Register(addrSize, srcReg), il.Const(1, argSize))));
-					il.AddInstruction(il.SetRegister(addrSize, dstReg, il.Add(addrSize, il.Register(addrSize, dstReg), il.Const(1, argSize))));
+					il.AddInstruction(il.SetRegister(strSize, srcReg, il.Add(strSize, il.Register(strSize, srcReg), il.Const(1, argSize))));
+					il.AddInstruction(il.SetRegister(strSize, dstReg, il.Add(strSize, il.Register(strSize, dstReg), il.Const(1, argSize))));
 				});
 		});
 		break;
@@ -2512,20 +2577,18 @@ bool GetLowLevelILForInstruction(Architecture* arch, const uint64_t addr, LowLev
 		return false;
 
 	case XED_ICLASS_LEA:
-		if (opOneLen != opTwoLen)
-		{
-			il.AddInstruction(
-				WriteILOperand(il, xedd, addr, 0, 0,
-					il.LowPart(opOneLen,
-						GetILOperandMemoryAddress(il, xedd, addr, 1, 1))));
-		}
-		else
-		{
-			il.AddInstruction(
-				WriteILOperand(il, xedd, addr, 0, 0,
-					GetILOperandMemoryAddress(il, xedd, addr, 1, 1)));
-		}
+	{
+		// The address is computed at the effective address width, then zero-extended or truncated to the
+		// destination (lea rax, [ecx] zero-extends; lea eax, [rcx] truncates).
+		const size_t leaAddrSize = GetEffectiveAddressSize(xedd);
+		ExprId leaAddr = GetILOperandMemoryAddress(il, xedd, addr, 1, 1);
+		if (opOneLen > leaAddrSize)
+			leaAddr = il.ZeroExtend(opOneLen, leaAddr);
+		else if (opOneLen < leaAddrSize)
+			leaAddr = il.LowPart(opOneLen, leaAddr);
+		il.AddInstruction(WriteILOperand(il, xedd, addr, 0, 0, leaAddr));
 		break;
+	}
 
 	case XED_ICLASS_REP_LODSB:
 	case XED_ICLASS_REP_LODSD:
@@ -2536,9 +2599,11 @@ bool GetLowLevelILForInstruction(Architecture* arch, const uint64_t addr, LowLev
 	case XED_ICLASS_LODSD:
 	case XED_ICLASS_LODSQ:
 	{
+		// Index and count registers are selected and stepped at the effective address width (0x67 narrows it).
+		const size_t strSize = GetEffectiveAddressSize(xedd);
 		size_t loadSize;
 		uint32_t dstReg;
-		uint32_t srcReg = addrSize == 4 ? XED_REG_ESI : XED_REG_RSI;
+		uint32_t srcReg = GetSourceIndexRegister(strSize);
 		switch (xedd_iClass)
 		{
 		case XED_ICLASS_LODSW:
@@ -2559,15 +2624,15 @@ bool GetLowLevelILForInstruction(Architecture* arch, const uint64_t addr, LowLev
 			DirFlagIf(il,
 				[&] ()
 				{
-					il.AddInstruction(il.SetRegister(loadSize, dstReg, il.Load(loadSize, il.Register(addrSize, srcReg))));
+					il.AddInstruction(il.SetRegister(loadSize, dstReg, il.Load(loadSize, StringAddress(il, xedd, srcReg))));
 				},
 				[&] () // Dirflag is 1
 				{
-					il.AddInstruction(il.SetRegister(addrSize, srcReg, il.Sub(addrSize, il.Register(addrSize, srcReg), il.Const(1, loadSize))));
+					il.AddInstruction(il.SetRegister(strSize, srcReg, il.Sub(strSize, il.Register(strSize, srcReg), il.Const(1, loadSize))));
 				},
 				[&] () // Dirflag is 0
 				{
-					il.AddInstruction(il.SetRegister(addrSize, srcReg, il.Add(addrSize, il.Register(addrSize, srcReg), il.Const(1, loadSize))));
+					il.AddInstruction(il.SetRegister(strSize, srcReg, il.Add(strSize, il.Register(strSize, srcReg), il.Const(1, loadSize))));
 				});
 		});
 		break;
@@ -2974,10 +3039,12 @@ bool GetLowLevelILForInstruction(Architecture* arch, const uint64_t addr, LowLev
 	case XED_ICLASS_MOVSD:
 	case XED_ICLASS_MOVSQ:
 	{
+		// Index and count registers are selected and stepped at the effective address width (0x67 narrows it).
+		const size_t strSize = GetEffectiveAddressSize(xedd);
 		size_t shift = 0;
 		uint32_t intrinsic = INTRINSIC_XED_IFORM_REP_MOVSB;
-		uint32_t srcReg = addrSize == 4 ? XED_REG_ESI : XED_REG_RSI;
-		uint32_t dstReg = addrSize == 4 ? XED_REG_EDI : XED_REG_RDI;
+		uint32_t srcReg = GetSourceIndexRegister(strSize);
+		uint32_t dstReg = GetDestinationIndexRegister(strSize);
 		size_t moveSize;
 		switch (xedd_iClass)
 		{
@@ -3004,33 +3071,35 @@ bool GetLowLevelILForInstruction(Architecture* arch, const uint64_t addr, LowLev
 			break;
 		}
 
-		if (xed_operand_values_has_real_rep(xed_decoded_inst_operands_const(xedd)))
+		// The memfill/memcpy intrinsics describe one ascending contiguous range, which cannot wrap at a narrower
+		// effective address width; with 0x67 the loop below is lifted instead.
+		if (xed_operand_values_has_real_rep(xed_decoded_inst_operands_const(xedd)) && strSize == addrSize)
 		{
 			ExprId numBytesExpr;
 			if (shift)
-				numBytesExpr = il.ShiftLeft(addrSize, il.Register(addrSize, GetCountRegister(addrSize)), il.Const(addrSize, shift));
+				numBytesExpr = il.ShiftLeft(strSize, il.Register(strSize, GetCountRegister(strSize)), il.Const(strSize, shift));
 			else
-				numBytesExpr = il.Register(addrSize, GetCountRegister(addrSize));
-			ExprId countExpr = il.Register(addrSize, GetCountRegister(addrSize));
+				numBytesExpr = il.Register(strSize, GetCountRegister(strSize));
+			ExprId countExpr = il.Register(strSize, GetCountRegister(strSize));
 
 			DirFlagIf(il,
 				[&](){},
 				[&]() // Direction flag 1
 				{
-					auto dstExpr = il.Sub(addrSize, il.Register(addrSize, dstReg), numBytesExpr);
-					auto srcExpr = il.Sub(addrSize, il.Register(addrSize, srcReg), numBytesExpr);
+					auto dstExpr = il.Sub(strSize, il.Register(strSize, dstReg), numBytesExpr);
+					auto srcExpr = il.Sub(strSize, il.Register(strSize, srcReg), numBytesExpr);
 					il.AddInstruction(il.Intrinsic(
-						vector<RegisterOrFlag> { RegisterOrFlag::Register(dstReg), RegisterOrFlag::Register(srcReg), RegisterOrFlag::Register(GetCountRegister(addrSize)) },
+						vector<RegisterOrFlag> { RegisterOrFlag::Register(dstReg), RegisterOrFlag::Register(srcReg), RegisterOrFlag::Register(GetCountRegister(strSize)) },
 						intrinsic,
 						vector<ExprId> { dstExpr, srcExpr, countExpr }
 					));
 				},
 				[&]() // Direction flag 0
 				{
-					auto dstExpr = il.Register(addrSize, dstReg);
-					auto srcExpr = il.Register(addrSize, srcReg);
+					auto dstExpr = il.Register(strSize, dstReg);
+					auto srcExpr = il.Register(strSize, srcReg);
 					il.AddInstruction(il.Intrinsic(
-						vector<RegisterOrFlag> { RegisterOrFlag::Register(dstReg), RegisterOrFlag::Register(srcReg), RegisterOrFlag::Register(GetCountRegister(addrSize)) },
+						vector<RegisterOrFlag> { RegisterOrFlag::Register(dstReg), RegisterOrFlag::Register(srcReg), RegisterOrFlag::Register(GetCountRegister(strSize)) },
 						intrinsic,
 						vector<ExprId> { dstExpr, srcExpr, countExpr }
 					));
@@ -3044,44 +3113,44 @@ bool GetLowLevelILForInstruction(Architecture* arch, const uint64_t addr, LowLev
 				[&](){}, // Pre check direction flag check
 				[&]() // Direction flag true
 				{
-					il.AddInstruction(il.Store(moveSize, il.Register(addrSize, dstReg),
-						il.Load(moveSize, il.Register(addrSize, srcReg))));
+					il.AddInstruction(il.Store(moveSize, StringAddress(il, xedd, dstReg),
+						il.Load(moveSize, StringAddress(il, xedd, srcReg))));
 
 					il.AddInstruction(
-						il.SetRegister(addrSize,
+						il.SetRegister(strSize,
 							dstReg,
-							il.Sub(addrSize,
-								il.Register(addrSize, dstReg),
-								il.Const(addrSize, moveSize))));
+							il.Sub(strSize,
+								il.Register(strSize, dstReg),
+								il.Const(strSize, moveSize))));
 
 					il.AddInstruction(
-						il.SetRegister(addrSize,
+						il.SetRegister(strSize,
 							srcReg,
-							il.Sub(addrSize,
-								il.Register(addrSize, srcReg),
-								il.Const(addrSize, moveSize))));
+							il.Sub(strSize,
+								il.Register(strSize, srcReg),
+								il.Const(strSize, moveSize))));
 				},
 				[&]() // Direction flag false
 				{
 					il.AddInstruction(
 						il.Store(moveSize,
-							il.Register(addrSize, dstReg),
+							StringAddress(il, xedd, dstReg),
 							il.Load(moveSize,
-								il.Register(addrSize, srcReg))));
+								StringAddress(il, xedd, srcReg))));
 
 					il.AddInstruction(
-						il.SetRegister(addrSize,
+						il.SetRegister(strSize,
 							dstReg,
-							il.Add(addrSize,
-								il.Register(addrSize, dstReg),
-								il.Const(addrSize, moveSize))));
+							il.Add(strSize,
+								il.Register(strSize, dstReg),
+								il.Const(strSize, moveSize))));
 
 					il.AddInstruction(
-						il.SetRegister(addrSize,
+						il.SetRegister(strSize,
 							srcReg,
-							il.Add(addrSize,
-								il.Register(addrSize, srcReg),
-								il.Const(addrSize, moveSize))));
+							il.Add(strSize,
+								il.Register(strSize, srcReg),
+								il.Const(strSize, moveSize))));
 				});
 		});
 		break;
@@ -3857,9 +3926,11 @@ bool GetLowLevelILForInstruction(Architecture* arch, const uint64_t addr, LowLev
 	case XED_ICLASS_SCASD:
 	case XED_ICLASS_SCASQ:
 	{
+		// Index and count registers are selected and stepped at the effective address width (0x67 narrows it).
+		const size_t strSize = GetEffectiveAddressSize(xedd);
 		size_t searchSize;
 		uint32_t cmpReg;
-		uint32_t srcReg = addrSize == 4 ? XED_REG_EDI : XED_REG_RDI;
+		uint32_t srcReg = GetDestinationIndexRegister(strSize);
 		switch (xedd_iClass)
 		{
 		case XED_ICLASS_REPE_SCASW:
@@ -3889,16 +3960,16 @@ bool GetLowLevelILForInstruction(Architecture* arch, const uint64_t addr, LowLev
 		Repeat(xedd, il, [&]() {
 			DirFlagIf(il, [&]()
 			{
-				(void)addrSize;
-				il.AddInstruction(il.Sub(searchSize, il.Register(searchSize, cmpReg), il.Load(searchSize, il.Register(addrSize, srcReg)), IL_FLAGWRITE_ALL));
+				(void)strSize;
+				il.AddInstruction(il.Sub(searchSize, il.Register(searchSize, cmpReg), il.Load(searchSize, StringAddress(il, xedd, srcReg)), IL_FLAGWRITE_ALL));
 			},
 			[&] () // Direction flag is 1
 			{
-				il.AddInstruction(il.SetRegister(addrSize, srcReg, il.Sub(addrSize, il.Register(addrSize, srcReg), il.Const(addrSize, searchSize))));
+				il.AddInstruction(il.SetRegister(strSize, srcReg, il.Sub(strSize, il.Register(strSize, srcReg), il.Const(strSize, searchSize))));
 			},
 			[&] () // Direction flag is 0
 			{
-				il.AddInstruction(il.SetRegister(addrSize, srcReg, il.Add(addrSize, il.Register(addrSize, srcReg), il.Const(addrSize, searchSize))));
+				il.AddInstruction(il.SetRegister(strSize, srcReg, il.Add(strSize, il.Register(strSize, srcReg), il.Const(strSize, searchSize))));
 			});
 		});
 		break;
@@ -4293,11 +4364,13 @@ bool GetLowLevelILForInstruction(Architecture* arch, const uint64_t addr, LowLev
 	case XED_ICLASS_REP_STOSD:
 	case XED_ICLASS_REP_STOSQ:
 	{
+		// Index and count registers are selected and stepped at the effective address width (0x67 narrows it).
+		const size_t strSize = GetEffectiveAddressSize(xedd);
 		size_t shift = 0;
 		uint32_t intrinsic = INTRINSIC_XED_IFORM_REP_STOSB;
 		size_t moveSize = 1;
 		ExprId moveReg = 0;
-		uint32_t ilDestReg = addrSize == 4 ? XED_REG_EDI : XED_REG_RDI;
+		uint32_t ilDestReg = GetDestinationIndexRegister(strSize);
 		switch (xedd_iClass)
 		{
 		case XED_ICLASS_STOSB:
@@ -4327,14 +4400,16 @@ bool GetLowLevelILForInstruction(Architecture* arch, const uint64_t addr, LowLev
 		default: break;
 		}
 
-		if (xed_operand_values_has_real_rep(xed_decoded_inst_operands_const(xedd)))
+		// The memfill/memcpy intrinsics describe one ascending contiguous range, which cannot wrap at a narrower
+		// effective address width; with 0x67 the loop below is lifted instead.
+		if (xed_operand_values_has_real_rep(xed_decoded_inst_operands_const(xedd)) && strSize == addrSize)
 		{
 			ExprId numBytesExpr;
 			if (shift)
-				numBytesExpr = il.ShiftLeft(addrSize, il.Register(addrSize, GetCountRegister(addrSize)), il.Const(addrSize, shift));
+				numBytesExpr = il.ShiftLeft(strSize, il.Register(strSize, GetCountRegister(strSize)), il.Const(strSize, shift));
 			else
-				numBytesExpr = il.Register(addrSize, GetCountRegister(addrSize));
-			ExprId countExpr = il.Register(addrSize, GetCountRegister(addrSize));
+				numBytesExpr = il.Register(strSize, GetCountRegister(strSize));
+			ExprId countExpr = il.Register(strSize, GetCountRegister(strSize));
 			DirFlagIf(il,
 				[&](){},
 				[&]() // Direction flag 1
@@ -4344,18 +4419,18 @@ bool GetLowLevelILForInstruction(Architecture* arch, const uint64_t addr, LowLev
 					// D - count * E + E, not D - count * E. With count == 0 nothing is written. The ascending
 					// intrinsic gives the footprint; it cannot express the descending write order.
 					il.AddInstruction(il.Intrinsic(
-						vector<RegisterOrFlag> { RegisterOrFlag::Register(ilDestReg), RegisterOrFlag::Register(GetCountRegister(addrSize)) },
+						vector<RegisterOrFlag> { RegisterOrFlag::Register(ilDestReg), RegisterOrFlag::Register(GetCountRegister(strSize)) },
 						intrinsic,
-						vector<ExprId> { il.Add(addrSize, il.Sub(addrSize, il.Register(addrSize, ilDestReg), numBytesExpr),
-							il.Const(addrSize, moveSize)), moveReg, countExpr }
+						vector<ExprId> { il.Add(strSize, il.Sub(strSize, il.Register(strSize, ilDestReg), numBytesExpr),
+							il.Const(strSize, moveSize)), moveReg, countExpr }
 					));
 				},
 				[&]() // Direction flag 0
 				{
 					il.AddInstruction(il.Intrinsic(
-						vector<RegisterOrFlag> { RegisterOrFlag::Register(ilDestReg), RegisterOrFlag::Register(GetCountRegister(addrSize)) },
+						vector<RegisterOrFlag> { RegisterOrFlag::Register(ilDestReg), RegisterOrFlag::Register(GetCountRegister(strSize)) },
 						intrinsic,
-						vector<ExprId> { il.Register(addrSize, ilDestReg), moveReg, countExpr }
+						vector<ExprId> { il.Register(strSize, ilDestReg), moveReg, countExpr }
 					));
 				}
 			);
@@ -4369,29 +4444,29 @@ bool GetLowLevelILForInstruction(Architecture* arch, const uint64_t addr, LowLev
 				{
 					il.AddInstruction(
 						il.Store(moveSize,
-							il.Register(addrSize, ilDestReg),
+							StringAddress(il, xedd, ilDestReg),
 							moveReg));
 
 					il.AddInstruction(
-						il.SetRegister(addrSize,
+						il.SetRegister(strSize,
 							ilDestReg,
-							il.Sub(addrSize,
-								il.Register(addrSize, ilDestReg),
-								il.Const(addrSize, moveSize))));
+							il.Sub(strSize,
+								il.Register(strSize, ilDestReg),
+								il.Const(strSize, moveSize))));
 				},
 				[&]() // Direction flag 0
 				{
 					il.AddInstruction(
 						il.Store(moveSize,
-							il.Register(addrSize, ilDestReg),
+							StringAddress(il, xedd, ilDestReg),
 							moveReg));
 
 					il.AddInstruction(
-						il.SetRegister(addrSize,
+						il.SetRegister(strSize,
 							ilDestReg,
-							il.Add(addrSize,
-								il.Register(addrSize, ilDestReg),
-								il.Const(addrSize, moveSize))));
+							il.Add(strSize,
+								il.Register(strSize, ilDestReg),
+								il.Const(strSize, moveSize))));
 				}
 			);
 		});

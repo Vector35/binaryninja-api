@@ -4339,10 +4339,15 @@ bool GetLowLevelILForInstruction(Architecture* arch, const uint64_t addr, LowLev
 				[&](){},
 				[&]() // Direction flag 1
 				{
+					// The intrinsic fills count elements upward from its first operand. Going backward the
+					// stores are at D, D - E, ..., D - (count - 1) * E, so the lowest element starts at
+					// D - count * E + E, not D - count * E. With count == 0 nothing is written. The ascending
+					// intrinsic gives the footprint; it cannot express the descending write order.
 					il.AddInstruction(il.Intrinsic(
 						vector<RegisterOrFlag> { RegisterOrFlag::Register(ilDestReg), RegisterOrFlag::Register(GetCountRegister(addrSize)) },
 						intrinsic,
-						vector<ExprId> { il.Sub(addrSize, il.Register(addrSize, ilDestReg), numBytesExpr), moveReg, countExpr }
+						vector<ExprId> { il.Add(addrSize, il.Sub(addrSize, il.Register(addrSize, ilDestReg), numBytesExpr),
+							il.Const(addrSize, moveSize)), moveReg, countExpr }
 					));
 				},
 				[&]() // Direction flag 0
